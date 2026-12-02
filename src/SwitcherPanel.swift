@@ -10,6 +10,8 @@ final class SwitcherPanel {
     // The share of the screen the grid may cover.
     private static let coverage: CGFloat = 0.96
     private static let hintHeight: CGFloat = 26
+    // Above each group of windows when they're on more than one desktop.
+    static let headerHeight: CGFloat = 26
 
     var onClick: (Int) -> Void = { _ in }
 
@@ -19,13 +21,13 @@ final class SwitcherPanel {
 
     var isShown: Bool { panel?.isVisible == true }
 
-    func show(_ entries: [SwitcherEntry], selected: Int, pictures: WindowThumbnails? = nil) {
+    func show(_ entries: [SwitcherEntry], selected: Int, pictures: WindowThumbnails? = nil, groups: [SwitcherGroups.Group] = []) {
         let mouse = NSEvent.mouseLocation
         guard !entries.isEmpty,
               let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
         else { return }
         let area = screen.visibleFrame
-        let content = makeContent(entries, selected: selected, fitting: area.size, pictures: pictures)
+        let content = makeContent(entries, selected: selected, fitting: area.size, pictures: pictures, groups: groups)
         let size = content.frame.size
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -76,17 +78,73 @@ final class SwitcherPanel {
         return (tile, best.columns, max(1, min(rows, Int(space.height / tile.height))))
     }
 
+    // As layout(count:) for windows in groups, each group starting a row of its own under its header. The height is
+    // what shows: all of it unless it scrolls.
+    static func layout(groups: [Int], fitting space: NSSize) -> (tile: NSSize, columns: Int, height: CGFloat) {
+        let groups = groups.map { max(1, $0) }
+        let headers = CGFloat(groups.count) * headerHeight
+        let pad = 2 * SwitcherTileView.padding
+        func rows(_ columns: Int) -> Int { groups.reduce(0) { $0 + ($1 + columns - 1) / columns } }
+        func fits(_ width: CGFloat, columns: Int) -> Bool {
+            let tile = SwitcherTileView.size(previewWidth: width)
+            return CGFloat(columns) * tile.width <= space.width && CGFloat(rows(columns)) * tile.height + headers <= space.height
+        }
+        let widest = groups.max() ?? 1
+        var best = (width: smallestPreview, columns: max(1, min(widest, Int(space.width / SwitcherTileView.size(previewWidth: smallestPreview).width))))
+        for columns in 1...widest {
+            let byHeight = ((space.height - headers) / CGFloat(rows(columns)) - SwitcherTileView.captionHeight - pad) / SwitcherTileView.previewShape
+            var width = min(largestPreview, space.width / CGFloat(columns) - pad, byHeight).rounded(.down)
+            while width > best.width && !fits(width, columns: columns) { width -= 1 }
+            if width > best.width { best = (width, columns) }
+        }
+        let tile = SwitcherTileView.size(previewWidth: best.width)
+        return (tile, best.columns, min(CGFloat(rows(best.columns)) * tile.height + headers, space.height))
+    }
+
+    // Where each tile goes in the grid (flipped, from the top left), and each group's header: its name and top.
+    // In one group there are no headers, and the last row is centred, as on Windows; in several, each group's is.
+    static func placement(groups: [Range<Int>], names: [String], tile: NSSize, columns: Int)
+        -> (origins: [NSPoint], headers: [(name: String, y: CGFloat)], height: CGFloat) {
+        let header = groups.count > 1 ? headerHeight : 0
+        var origins: [NSPoint] = []
+        var headers: [(name: String, y: CGFloat)] = []
+        var y: CGFloat = 0
+        for (g, range) in groups.enumerated() {
+            if header > 0 { headers.append((g < names.count ? names[g] : "", y)) }
+            y += header
+            let count = range.count
+            let rows = (count + columns - 1) / columns
+            let lastRowStart = (rows - 1) * columns
+            let lastRowShift = CGFloat(columns - (count - lastRowStart)) * tile.width / 2
+            for k in 0..<count {
+                origins.append(NSPoint(x: CGFloat(k % columns) * tile.width + (k >= lastRowStart ? lastRowShift : 0),
+                                       y: y + CGFloat(k / columns) * tile.height))
+            }
+            y += CGFloat(rows) * tile.height
+        }
+        return (origins, headers, y)
+    }
+
     // Builds the panel's view without showing it, so it can also be rendered off screen.
-    func makeContent(_ entries: [SwitcherEntry], selected: Int, fitting limit: NSSize, pictures: WindowThumbnails? = nil) -> NSView {
+    func makeContent(_ entries: [SwitcherEntry], selected: Int, fitting limit: NSSize, pictures: WindowThumbnails? = nil,
+                     groups: [SwitcherGroups.Group] = []) -> NSView {
         let inset = Self.inset
         // Without Screen Recording the tiles can only show icons; a line under them says how to get pictures.
         let hint = pictures != nil && !ScreenText.hasPermission ? Self.hintHeight : 0
         let space = NSSize(width: limit.width * Self.coverage - 2 * inset,
                            height: limit.height * Self.coverage - 2 * inset - hint)
-        let (tile, columns, visibleRows) = Self.layout(count: entries.count, fitting: space)
-        let rows = (entries.count + columns - 1) / columns
+        let grouped = groups.count > 1 && groups.last?.range.upperBound == entries.count
+        let ranges = grouped ? groups.map(\.range) : [entries.indices]
+        let (tile, columns, shown): (NSSize, Int, CGFloat)
+        if grouped {
+            (tile, columns, shown) = Self.layout(groups: ranges.map(\.count), fitting: space)
+        } else {
+            let one = Self.layout(count: entries.count, fitting: space)
+            (tile, columns, shown) = (one.tile, one.columns, CGFloat(one.rows) * one.tile.height)
+        }
+        let placed = Self.placement(groups: ranges, names: groups.map(\.name), tile: tile, columns: columns)
         let size = NSSize(width: max(CGFloat(columns) * tile.width, hint > 0 ? 520 : 0) + 2 * inset,
-                          height: CGFloat(visibleRows) * tile.height + 2 * inset + hint)
+                          height: shown + 2 * inset + hint)
 
         let background = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         background.material = .hudWindow
@@ -108,27 +166,32 @@ final class SwitcherPanel {
             background.addSubview(label)
         }
         let scroll = NSScrollView(frame: NSRect(x: (size.width - CGFloat(columns) * tile.width) / 2, y: inset + hint,
-                                                width: CGFloat(columns) * tile.width,
-                                                height: CGFloat(visibleRows) * tile.height))
+                                                width: CGFloat(columns) * tile.width, height: shown))
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false
         scroll.hasVerticalScroller = false
         scroll.verticalScrollElasticity = .none
-        let grid = FlippedView(frame: NSRect(x: 0, y: 0, width: scroll.frame.width, height: CGFloat(rows) * tile.height))
+        let grid = FlippedView(frame: NSRect(x: 0, y: 0, width: scroll.frame.width, height: placed.height))
+        for header in placed.headers {
+            let label = NSTextField(labelWithString: header.name)
+            label.font = .systemFont(ofSize: 12, weight: .semibold)
+            label.textColor = NSColor.white.withAlphaComponent(0.7)
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingTail
+            label.frame = NSRect(x: SwitcherTileView.padding, y: header.y + Self.headerHeight - 20,
+                                 width: grid.frame.width - 2 * SwitcherTileView.padding, height: 16)
+            grid.addSubview(label)
+        }
         var icons: [pid_t: NSImage] = [:]
         let screens = NSScreen.screens.map(\.frame)
         let primaryHeight = screens.first?.height ?? 0
-        // The last row is centred, as on Windows.
-        let lastRowStart = (rows - 1) * columns
-        let lastRowShift = CGFloat(columns - (entries.count - lastRowStart)) * tile.width / 2
         tiles = entries.enumerated().map { i, entry in
             if icons[entry.pid] == nil { icons[entry.pid] = NSRunningApplication(processIdentifier: entry.pid)?.icon }
             let view = SwitcherTileView(entry: entry, icon: icons[entry.pid], picture: pictures?.picture(of: entry.windowID),
                                         place: entry.frame.map { WindowMapView.appKit($0, primaryHeight: primaryHeight) },
                                         screens: screens, size: tile)
             view.onClick = { [weak self] in self?.onClick(i) }
-            view.frame.origin = NSPoint(x: CGFloat(i % columns) * tile.width + (i >= lastRowStart ? lastRowShift : 0),
-                                        y: CGFloat(i / columns) * tile.height)
+            view.frame.origin = placed.origins[i]
             grid.addSubview(view)
             return view
         }

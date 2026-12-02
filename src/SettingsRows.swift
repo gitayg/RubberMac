@@ -34,6 +34,7 @@ final class SettingsRowView: NSView {
 
     static let padding: CGFloat = 12
     static let minimumHeight: CGFloat = 40
+    static let fieldWidth: CGFloat = 200
     private static let noteHeight: CGFloat = 30
     private static let gap: CGFloat = 12
     private static let noteGap: CGFloat = 2
@@ -107,6 +108,19 @@ final class SettingsRowView: NSView {
             button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             button.isEnabled = enabled
             return button
+        case .textField(let text, let placeholder):
+            let field = NSTextField(string: text)
+            field.placeholderString = placeholder
+            field.controlSize = .small
+            field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            field.usesSingleLineMode = true
+            field.cell?.wraps = false
+            field.cell?.isScrollable = true
+            field.cell?.sendsActionOnEndEditing = true
+            field.target = self
+            field.action = #selector(controlUsed(_:))
+            field.delegate = self
+            return field
         case .status(let text, let isOn, let button):
             return SettingsStatusView(text: text, isOn: isOn, button: button.map {
                 let view = NSButton(title: $0, target: self, action: #selector(controlUsed(_:)))
@@ -163,6 +177,12 @@ final class SettingsRowView: NSView {
             }
         case .button(_, let enabled):
             (control as? NSButton)?.isEnabled = enabled
+        case .textField(let text, let placeholder):
+            // Never under the fingers of someone typing in it.
+            if let field = control as? NSTextField {
+                field.placeholderString = placeholder
+                if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
+            }
         case .custom(let view):
             subviews.forEach { $0.removeFromSuperview() }
             embed(view)
@@ -186,6 +206,7 @@ final class SettingsRowView: NSView {
         if let control {
             (control as? NSControl)?.sizeToFit()
             (control as? SettingsStatusView)?.fit()
+            if case .textField = row.control { control.frame.size.width = Self.fieldWidth }
             controlSize = control.frame.size
         }
         let textWidth = width - 2 * Self.padding - (control == nil ? 0 : controlSize.width + Self.gap)
@@ -206,6 +227,20 @@ final class SettingsRowView: NSView {
     private static func height(of label: NSTextField, width: CGFloat) -> CGFloat {
         guard !label.stringValue.isEmpty, let cell = label.cell else { return 0 }
         return ceil(cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height)
+    }
+}
+
+// Esc in a name field puts back what it had; with nothing to put back, it's Esc as anywhere else in the panel.
+extension SettingsRowView: NSTextFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)), case .textField(let saved, _) = row.control else { return false }
+        if textView.string != saved {
+            textView.string = saved
+            textView.selectAll(nil)
+        } else {
+            control.nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+        }
+        return true
     }
 }
 

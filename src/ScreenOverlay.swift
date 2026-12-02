@@ -35,6 +35,14 @@ final class ScreenOverlay {
         }
     }
 
+    // Drops the layers of screens not in `ids`: gone, or no longer dimmed this way.
+    func keep(only ids: Set<CGDirectDisplayID>) {
+        for (id, window) in windows where !ids.contains(id) {
+            window.orderOut(nil)
+            windows[id] = nil
+        }
+    }
+
     func clear() {
         windows.values.forEach { $0.orderOut(nil) }
         windows = [:]

@@ -13,9 +13,12 @@ enum DockItems {
 
     private static let timeout: Float = 0.1
     private static let dock = Mutex<(pid: pid_t, element: AXUIElement)?>(nil)
+    // How many times the Dock was found again, for the self-tests. Main thread.
+    private(set) static var refreshes = 0
 
-    // Main thread: finds the Dock again, as after it restarts.
+    // Main thread: finds the Dock again, as after it restarts (DockGrouper calls this once the new Dock answers).
     static func refresh() {
+        refreshes += 1
         let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier
         let element = pid.map { pid -> (pid_t, AXUIElement) in
             let element = AX.app(pid)
@@ -42,7 +45,8 @@ enum DockItems {
     private static func element(at point: CGPoint, in root: AXUIElement) -> AXUIElement? {
         var hit: AXUIElement?
         let error = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
-        if error == .invalidUIElement { DispatchQueue.main.async { refresh() } }
+        // A Dock that has quit answers for its old element with one of these, so it's found again.
+        if error == .invalidUIElement || error == .cannotComplete { DispatchQueue.main.async { refresh() } }
         return error == .success ? hit : nil
     }
 

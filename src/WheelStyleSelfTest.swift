@@ -317,9 +317,9 @@ enum WheelStyleChecks {
         func counters() -> CommandTap.Counters { CommandTap.Counters(keyDowns: 10, clicks: 20, scrolls: 30, seen: ScrollSeen.count) }
         func tapAround(_ body: () -> Void) -> Bool {
             var tap = CommandTap()
-            _ = tap.feed(.flagsChanged, flags: Modifiers.command, counters: counters)
+            _ = tap.feed(.flagsChanged, flags: Modifiers.command, counters: counters, clock: { 0 })
             body()
-            return tap.feed(.flagsChanged, flags: 0, counters: counters)
+            return tap.feed(.flagsChanged, flags: 0, counters: counters, clock: { CommandTap.minimumHold })
         }
         time += 1
         var swallowed = false

@@ -1,8 +1,8 @@
 import AppKit
 import Carbon.HIToolbox
 
-// Windows-style Win+R and the Windows key on its own: ⌘R opens Spotlight's search bar, and ⌘ tapped alone opens its
-// Apps view, like Start. Remote desktops and VMs keep the keys. First in the keyboard tap, so it sees every key before
+// Windows-style Win+R and the Windows key on its own: ⌘R opens Spotlight's search bar, and ⌘ held alone for half a
+// second and let go opens its Apps view, like Start. Remote desktops and VMs keep the keys. First in the keyboard tap, so it sees every key before
 // another handler can swallow it; it never changes or swallows the ⌘ presses themselves.
 final class SpotlightKeys: TapHandler {
     var searchKeyEnabled = false
@@ -22,9 +22,13 @@ final class SpotlightKeys: TapHandler {
     // While an app (or a stuck login window) holds Secure Input, the tap sees ⌘ but not the keys pressed with it,
     // and the key count doesn't move either: ⌘← would look like ⌘ on its own.
     var onAppsUnseen: () -> Void = { log("spotlight: ⌘ alone ignored, Secure Input is on so keys pressed with ⌘ can't be seen") }
+    var onTooShort: (Int) -> Void = { ms in
+        log("spotlight: ⌘ alone let go after \(ms) ms, opens nothing (it takes \(CommandTap.minimumHold / 1_000_000) ms)")
+    }
     var secureInput: () -> Bool = { IsSecureEventInputEnabled() }
     var searchShortcut: () -> Spotlight.Shortcut? = Spotlight.searchShortcut
     var counters: () -> CommandTap.Counters = CommandTap.Counters.now
+    var clock: () -> UInt64 = CommandTap.uptime
     var frontmost: () -> String? = { Frontmost.bundleID }
 
     // Set once ⌘R's key-down was taken, so its key-up and repeats are swallowed too, even if ⌘ was let go first.
@@ -32,10 +36,15 @@ final class SpotlightKeys: TapHandler {
     private var tap = CommandTap()
 
     func handle(_ type: CGEventType, _ event: CGEvent) -> CGEvent? {
-        if appsKeyEnabled, type == .flagsChanged || type == .keyDown,
-           tap.feed(type, flags: event.flags.rawValue, counters: counters), !AppLists.remote.contains(frontmost() ?? "") {
-            let action = secureInput() ? onAppsUnseen : onApps
-            DispatchQueue.main.async { action() }
+        if appsKeyEnabled, type == .flagsChanged || type == .keyDown {
+            let opens = tap.feed(type, flags: event.flags.rawValue, counters: counters, clock: clock)
+            if opens || tap.tooShort != nil, !AppLists.remote.contains(frontmost() ?? "") {
+                let action: () -> Void
+                if secureInput() { action = onAppsUnseen }
+                else if let ms = tap.tooShort { action = { [onTooShort] in onTooShort(ms) } }
+                else { action = onApps }
+                DispatchQueue.main.async { action() }
+            }
         }
         guard searchKeyEnabled, type == .keyDown || type == .keyUp else { return event }
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))

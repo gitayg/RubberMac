@@ -21,7 +21,7 @@ final class SettingsPanel: NSObject, NSPopoverDelegate, NSSearchFieldDelegate {
         frame: NSRect(x: Self.sidebarWidth, y: 0, width: Self.size.width - Self.sidebarWidth, height: Self.size.height),
         perform: { [weak self] in self?.perform($0, target: $1, sender: $2, closesPanel: $3) })
     private let popover = NSPopover()
-    private var previous: NSRunningApplication?
+    private(set) var previous: NSRunningApplication?
     private var closedAt = Date.distantPast
     private var renderPending = false
 
@@ -103,6 +103,8 @@ final class SettingsPanel: NSObject, NSPopoverDelegate, NSSearchFieldDelegate {
 
     func popoverWillClose(_ notification: Notification) {
         closedAt = Date()
+        // A name being typed is kept, as when the field is left.
+        root.window?.makeFirstResponder(nil)
     }
 
     func popoverDidClose(_ notification: Notification) {

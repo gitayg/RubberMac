@@ -3,8 +3,12 @@ import AppKit
 // A trackpad swipe between desktops, made up and handed to the Dock, which is the only way left to change desktops:
 // macOS 27 ignores a posted ⌃←/→ (Mission Control's own shortcut). Translated from InstantSpaceSwitcher (MIT, see
 // THIRD_PARTY_NOTICES.md): a DockControl event and its Gesture companion for each of began, changed and ended, with the
-// raw IOHID payload macOS 27 wants appended to the DockControl one. Near-zero progress and a fling on ended switch at
-// once, with no slide. The field numbers are undocumented and could change with macOS.
+// raw IOHID payload macOS 27 wants appended to the DockControl one. The Dock moves the desktops as far as the progress
+// says, so a changed event every frame along an ease-out slides them most of the way across in a third of a second, as
+// a finger would; a fling on ended then finishes it, and the window server takes the new Space as the slide ends. Left
+// to the Dock instead (ended with no fling), the slide takes about a second to come to rest and the new Space only
+// counts after it. With Reduce Motion on, near-zero progress and the fling switch at once, with no slide. Slides are
+// played one after another, never two at once. The field numbers are undocumented and could change with macOS.
 enum DesktopSwipe {
     // Gesture phases.
     static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
@@ -31,6 +35,40 @@ enum DesktopSwipe {
     static let nudge = 0.000016
     // 16.16 fixed point tops out near 32767.
     static let fling = 9999.0
+    // How far the slide goes before the fling does the rest. Measured on macOS 27: 1 moves the desktops half a screen
+    // and 1.8 nine tenths, while 2 takes them past the last desktop and wedges the Dock as a swipe past the end does.
+    static let across = 1.85
+    static let slideTime: TimeInterval = 0.3
+    static let frame: TimeInterval = 1.0 / 60
+    // After a slide's fling, before the next slide begins: the window server takes the new Space 10–60 ms after it.
+    static let gap: TimeInterval = 0.1
+
+    struct Step: Equatable {
+        let at: TimeInterval
+        let phase: Int64
+        let progress: Double
+        let velocity: Double
+    }
+
+    // began, a changed event each frame along an ease-out to a whole screen, then ended there with the fling. With
+    // Reduce Motion, all three at once with near-zero progress.
+    static func slide(reduceMotion: Bool) -> [Step] {
+        guard !reduceMotion else {
+            return [Step(at: 0, phase: began, progress: nudge, velocity: 0), Step(at: 0, phase: changed, progress: nudge, velocity: 0),
+                    Step(at: 0, phase: ended, progress: nudge, velocity: fling)]
+        }
+        let frames = Int((slideTime / frame).rounded())
+        return [Step(at: 0, phase: began, progress: nudge, velocity: 0)]
+            + (1...frames).map { i in
+                let t = Double(i) / Double(frames)
+                return Step(at: Double(i) * frame, phase: changed, progress: across * (1 - pow(1 - t, 3)), velocity: 0)
+            }
+            + [Step(at: Double(frames) * frame, phase: ended, progress: across, velocity: fling)]
+    }
+
+    private static let queue = DispatchQueue(label: "RubberMAC.DesktopSwipe", qos: .userInteractive)
+    // When the slides handed to the queue so far are over. Main thread only.
+    private static var busyUntil = Date.distantPast
 
     // Right is negative with natural scrolling on, and the Dock reads the sign through that setting, so it flips with
     // natural scrolling off.
@@ -46,32 +84,46 @@ enum DesktopSwipe {
         return !valid.boolValue || on
     }
 
-    // False when an event couldn't be made, so nothing was posted from there on.
-    @discardableResult
-    static func post(_ direction: DesktopKeys.Direction) -> Bool {
+    // Queues a slide after any still playing, and says when it will be over; nil when the events can't be made, so
+    // nothing is posted. Main thread only.
+    static func post(_ direction: DesktopKeys.Direction, now: Date = Date()) -> Date? {
         let sign = sign(direction, naturalScrolling: naturalScrolling())
-        for phase in [began, changed, ended] {
-            guard let pair = events(phase: phase, sign: sign) else { return false }
+        guard events(phase: began, sign: sign) != nil else { return nil }
+        let steps = slide(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let start = max(now, busyUntil)
+        busyUntil = start.addingTimeInterval((steps.last?.at ?? 0) + gap)
+        queue.async { play(steps, sign: sign) }
+        return busyUntil
+    }
+
+    // Each step at its time from the first, then the gap. On the queue.
+    private static func play(_ steps: [Step], sign: Double) {
+        let start = DispatchTime.now().uptimeNanoseconds
+        for step in steps {
+            let due = start + UInt64(step.at * 1_000_000_000), now = DispatchTime.now().uptimeNanoseconds
+            if due > now { usleep(UInt32((due - now) / 1000)) }
+            guard let pair = events(phase: step.phase, sign: sign, progress: step.progress, velocity: step.velocity) else { return }
             pair.dock.post(tap: .cgSessionEventTap)
             pair.companion.post(tap: .cgSessionEventTap)
         }
-        return true
+        usleep(UInt32(gap * 1_000_000))
     }
 
     // The DockControl event, with its payload, and the Gesture event the Dock wants beside it.
-    static func events(phase: Int64, sign: Double) -> (dock: CGEvent, companion: CGEvent)? {
+    static func events(phase: Int64, sign: Double, progress amount: Double = nudge, velocity: Double? = nil) -> (dock: CGEvent, companion: CGEvent)? {
         guard let event = CGEvent(source: nil), let companion = CGEvent(source: nil) else { return nil }
         event.setIntegerValueField(eventType, value: dockControlEvent)
         event.setIntegerValueField(hidType, value: dockSwipe)
         event.setIntegerValueField(self.phase, value: phase)
         event.setIntegerValueField(motion, value: horizontal)
-        event.setDoubleValueField(progress, value: sign * nudge)
+        event.setDoubleValueField(progress, value: sign * amount)
         // Fields a real trackpad swipe carries.
         event.setIntegerValueField(phaseAlias, value: phase)
         event.setDoubleValueField(zoomDeltaY, value: 3)
         event.setDoubleValueField(timeAlias, value: Double(mach_absolute_time()))
         event.setDoubleValueField(positionX, value: 0.1)
-        if phase == ended { event.setDoubleValueField(velocityX, value: sign * fling) }
+        let speed = velocity ?? (phase == ended ? fling : 0)
+        if speed != 0 { event.setDoubleValueField(velocityX, value: sign * speed) }
         guard let dock = augmented(event) else { return nil }
         companion.setIntegerValueField(eventType, value: gestureEvent)
         return (dock, companion)

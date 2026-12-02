@@ -73,8 +73,8 @@ extension FeatureRequest {
 
     private static func settingsChecks(_ check: Check) {
         let delegate = AppDelegate(lockWarning: LockWarning(timeoutOverride: nil))
-        let ideas = delegate.settingsPages(SettingsFacts()).first { $0.id == "general" }?.sections.last
-        check(ideas?.title == "Ideas" && ideas?.rows.count == 1, "the General page ends with an Ideas section of one row")
+        let ideas = delegate.settingsPages(SettingsFacts()).first { $0.id == "general" }?.sections.first { $0.title == "Ideas" }
+        check(ideas?.rows.count == 1, "the General page has an Ideas section of one row")
         guard let row = ideas?.rows.first, let action = row.action else { return check(false, "with a button in it") }
         let button: Bool
         if case .button("Write", enabled: true) = row.control { button = true } else { button = false }

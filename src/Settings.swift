@@ -49,6 +49,11 @@ enum Settings {
             "spotlightSearchKeyEnabled": true,
             "spotlightAppsKeyEnabled": true,
             "desktopKeysEnabled": true,
+            "desktopNameEnabled": true,
+            "dockDimEnabled": false,
+            "dockGroupEnabled": true,
+            "dockMoveEnabled": true,
+            "desktopBarEnabled": true,
             "inputSwitchEnabled": true,
             "wheelSpeed": 1.0,
             "wheelDragScrollEnabled": true,
@@ -138,6 +143,37 @@ enum Settings {
     static var desktopKeysEnabled: Bool {
         get { defaults.bool(forKey: "desktopKeysEnabled") }
         set { defaults.set(newValue, forKey: "desktopKeysEnabled") }
+    }
+
+    static var desktopNameEnabled: Bool {
+        get { defaults.bool(forKey: "desktopNameEnabled") }
+        set { defaults.set(newValue, forKey: "desktopNameEnabled") }
+    }
+
+    static var dockDimEnabled: Bool {
+        get { defaults.bool(forKey: "dockDimEnabled") }
+        set { defaults.set(newValue, forKey: "dockDimEnabled") }
+    }
+
+    static var dockGroupEnabled: Bool {
+        get { defaults.bool(forKey: "dockGroupEnabled") }
+        set { defaults.set(newValue, forKey: "dockGroupEnabled") }
+    }
+
+    static var dockMoveEnabled: Bool {
+        get { defaults.bool(forKey: "dockMoveEnabled") }
+        set { defaults.set(newValue, forKey: "dockMoveEnabled") }
+    }
+
+    static var desktopBarEnabled: Bool {
+        get { defaults.bool(forKey: "desktopBarEnabled") }
+        set { defaults.set(newValue, forKey: "desktopBarEnabled") }
+    }
+
+    // Desktop names given in RubberMAC, by DesktopNames.key.
+    static var desktopNames: [String: String] {
+        get { defaults.dictionary(forKey: "desktopNames") as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: "desktopNames") }
     }
 
     static var spotlightAppsKeyEnabled: Bool {

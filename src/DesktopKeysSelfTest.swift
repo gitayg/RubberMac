@@ -2,8 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 
 // --selftest desktopkeys: which ⌃⌘←/→ presses are taken, that a taken one keeps its repeats and key-up, that no swipe
-// goes past either end (on macOS 27 that wedges the Dock), how the row of desktops is read, and the swipe's events
-// and payload byte for byte. Nothing moves: the handler's system side is swapped out and no event is posted.
+// goes past either end (on macOS 27 that wedges the Dock), how the row of desktops is read, the swipe's events and
+// payload byte for byte, and the steps of its slide. Nothing moves: the handler's system side is swapped out and no
+// event is posted.
 extension DesktopKeys {
     static func selfTestReport() -> String {
         var lines: [String] = []
@@ -105,6 +106,8 @@ extension DesktopKeys {
         let swiped = (display: "A", index: 2, at: now)
         check(Desktops.headingIndex(swiped, for: middle, now: now.addingTimeInterval(0.5)) == 2, "where a swipe went counts for 0.5 s")
         check(Desktops.headingIndex(swiped, for: middle, now: now.addingTimeInterval(1)) == nil, "but not after 1 s")
+        check(Desktops.headingIndex((display: "A", index: 2, at: now.addingTimeInterval(0.4)), for: middle, now: now) == 2,
+              "and while its slide is still to come or playing, it counts too")
         check(Desktops.headingIndex((display: "B", index: 2, at: now), for: middle, now: now) == nil, "nor on another screen")
         check(Desktops.headingIndex(nil, for: middle, now: now) == nil, "and there's none before a swipe")
 
@@ -171,6 +174,32 @@ extension DesktopKeys {
                       && i32(bytes, 88) == 0, "ended: then a 28-byte velocity event with the fling")
             }
         }
+        // The slide
+        let slide = DesktopSwipe.slide(reduceMotion: false)
+        let changes = slide.filter { $0.phase == DesktopSwipe.changed }
+        check(slide.first == DesktopSwipe.Step(at: 0, phase: DesktopSwipe.began, progress: DesktopSwipe.nudge, velocity: 0),
+              "the slide: began at once, with near-zero progress")
+        let steady = zip(changes, changes.dropFirst()).allSatisfy { abs($1.at - $0.at - DesktopSwipe.frame) < 0.0001 && $1.progress > $0.progress }
+        check(changes.count == 18 && abs(changes[0].at - DesktopSwipe.frame) < 0.0001 && steady && changes.allSatisfy { $0.velocity == 0 },
+              "then a changed event every frame (\(changes.count) in \(Int((changes.last?.at ?? 0) * 1000)) ms), each further on, with no velocity")
+        let strides = zip(changes, changes.dropFirst()).map { $1.progress - $0.progress }
+        check(zip(strides, strides.dropFirst()).allSatisfy { $1 < $0 } && strides.first ?? 0 > 3 * (strides.last ?? 0),
+              "easing out: fast at first, slower each frame (\(String(format: "%.3f", strides.first ?? 0)) down to \(String(format: "%.4f", strides.last ?? 0)))")
+        check(abs((changes.last?.progress ?? 0) - DesktopSwipe.across) < 0.0001 && DesktopSwipe.across < 1.9,
+              "to \(DesktopSwipe.across), at most 1.9: 2 takes the last desktop past the end")
+        check(slide.last == DesktopSwipe.Step(at: changes.last?.at ?? -1, phase: DesktopSwipe.ended, progress: DesktopSwipe.across, velocity: DesktopSwipe.fling)
+              && slide.count == changes.count + 2, "then ended there with the fling, which finishes it, 0.3 s after it began")
+        let still = DesktopSwipe.slide(reduceMotion: true)
+        check(still.map(\.phase) == [DesktopSwipe.began, DesktopSwipe.changed, DesktopSwipe.ended] && still.allSatisfy { $0.at == 0 && $0.progress == DesktopSwipe.nudge }
+              && still.last?.velocity == DesktopSwipe.fling, "with Reduce Motion: no slide, the three at once with near-zero progress and the fling")
+        if let step = changes.last, let pair = DesktopSwipe.events(phase: step.phase, sign: -1, progress: step.progress, velocity: step.velocity) {
+            let bytes = DesktopSwipe.payload(of: pair.dock)
+            check(pair.dock.getDoubleValueField(DesktopSwipe.velocityX) == 0 && bytes.count == 68 && i32(bytes, 64) == DesktopSwipe.fixed(-step.progress),
+                  "a changed event part way carries its progress in the payload too (\(bytes.count > 67 ? i32(bytes, 64) : 0), \(DesktopSwipe.fixed(-step.progress)))")
+        } else {
+            check(false, "a changed event part way can be made")
+        }
+
         if let plain = CGEvent(source: nil), let data = plain.data as Data? {
             check(Array(data.prefix(4)) == [0, 0, 0, 2], "this macOS writes events in format version 2 (\(Array(data.prefix(4))))")
         }

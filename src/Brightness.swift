@@ -31,17 +31,23 @@ final class Brightness {
                 if let level = DDC.brightness(of: display.id) { hardware[display.id] = level }
             }
             DispatchQueue.main.async {
-                self.displays = NSScreen.screens.compactMap { screen in
-                    guard let id = screen.displayID else { return nil }
-                    return Display(id: id, name: screen.localizedName, hardware: hardware[id] != nil)
-                }
-                for display in self.displays {
-                    self.levels[display.id] = hardware[display.id] ?? Self.savedLevel(display.id)
-                }
-                self.applySoftware()
+                self.update(NSScreen.screens, hardware: hardware)
                 done()
             }
         }
+    }
+
+    // What refresh does once DDC has answered; the overlays self-test comes in here with made-up screens and levels.
+    func update(_ screens: [NSScreen], hardware: [CGDirectDisplayID: Int],
+                saved: (CGDirectDisplayID) -> Int = Brightness.savedLevel) {
+        displays = screens.compactMap { screen in
+            guard let id = screen.displayID else { return nil }
+            return Display(id: id, name: screen.localizedName, hardware: hardware[id] != nil)
+        }
+        for display in displays {
+            levels[display.id] = hardware[display.id] ?? saved(display.id)
+        }
+        applySoftware(on: screens)
     }
 
     func set(_ percent: Int, for id: CGDirectDisplayID) {
@@ -69,12 +75,16 @@ final class Brightness {
         }
     }
 
-    private func applySoftware() {
-        for screen in NSScreen.screens {
+    private func applySoftware(on screens: [NSScreen] = NSScreen.screens) {
+        var dimmed = Set<CGDirectDisplayID>()
+        for screen in screens {
             guard let id = screen.displayID, let display = displays.first(where: { $0.id == id }), !display.hardware
             else { continue }
+            dimmed.insert(id)
             overlay.set(Self.darkness(forPercent: levels[id] ?? 100), on: screen)
         }
+        // A screen that's gone, or answers DDC now, keeps no layer.
+        overlay.keep(only: dimmed)
     }
 
     static func darkness(forPercent percent: Int) -> CGFloat {

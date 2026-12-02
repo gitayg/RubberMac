@@ -80,6 +80,8 @@ extension WindowThumbnails {
         hits.forEach { $0?.mouseDown(with: down) }
         check(hits.allSatisfy { $0 === fourth } && clicked == [3, 3, 3],
               "a click on a window's picture, title or map picks that window (picked \(clicked))")
+        let grouping = groupingChecks(png: png, check: check)
+        lines += grouping
 
         let listed = SwitcherSource.snapshot()
         let screens = NSScreen.screens.map(\.frame)
@@ -115,7 +117,7 @@ extension WindowThumbnails {
     }
 
     // A stand-in window: a coloured page with a title bar and a few lines of "text".
-    private static func sample(_ size: NSSize, hue: CGFloat) -> NSImage {
+    static func sample(_ size: NSSize, hue: CGFloat) -> NSImage {
         NSImage(size: size, flipped: true) { rect in
             NSColor(calibratedHue: hue, saturation: 0.25, brightness: 0.95, alpha: 1).setFill()
             rect.fill()

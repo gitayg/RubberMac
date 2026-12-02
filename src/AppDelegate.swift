@@ -10,6 +10,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboard = ClipboardKeys()
     private let windowKeys = WindowKeys()
     private let desktopKeys = DesktopKeys()
+    let desktopName = DesktopNameWatcher()
+    let dockDimmer = DockDimmer()
+    let dockMover = DockMover()
+    let desktopBar = DesktopBar()
+    // Where each app is, read once for both the Dock's grouping and its fences.
+    let dockPlaces = DockPlaces()
+    let dockGrouper = DockGrouper()
+    var desktopRenaming = DesktopRenaming()
+    let desktopsWatcher = DesktopsPageWatcher()
+    var dockArranger = DockArranger()
     private let textNav = TextNavKeys()
     private let minimizeAll = MinimizeAllKeys()
     private let spotlight = SpotlightKeys()
@@ -27,8 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                             handlers: secureInputKeys.watching([spotlight, inputSwitch, InputPerApp.shared.keys, dockPicker.keys, padKeys, windowKeys, desktopKeys, minimizeAll, altTab, clipboard, finderPaste, finderTrash, textNav, SpotlightFilter.shared.keys]))
     let finderBar = FinderAddressBar()
     private let fullScreenDock = FullScreenDock()
-    private lazy var pointerTap = EventTap(name: "pointer", types: [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged],
-                                           location: .cgSessionEventTap, ownThread: true, handlers: [fullScreenDock, dockPicker.clicks])
+    // dockMover's handlers go before dockPicker's: what they hand on to the Dock reaches the picker as a fresh press.
+    private lazy var pointerTap = EventTap(name: "pointer", types: [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+                                                                    .rightMouseDown, .rightMouseUp, .rightMouseDragged],
+                                           location: .cgSessionEventTap, ownThread: true,
+                                           handlers: [fullScreenDock, dockMover.clicks, dockMover.drags, dockPicker.clicks])
     private let wheelDrag = WheelDragScroll()
     private let wheelSpeed = WheelSpeed()
     let mice = MouseProfiles()
@@ -103,6 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         textNav.isEnabled = Settings.textNavEnabled
         minimizeAll.isEnabled = Settings.minimizeAllEnabled
         desktopKeys.isEnabled = Settings.desktopKeysEnabled
+        desktopName.isEnabled = Settings.desktopNameEnabled
+        dockDimmer.isEnabled = Settings.dockDimEnabled
+        desktopBar.places = dockPlaces
+        desktopBar.isEnabled = Settings.desktopBarEnabled
         spotlight.searchKeyEnabled = Settings.spotlightSearchKeyEnabled
         spotlight.appsKeyEnabled = Settings.spotlightAppsKeyEnabled
         let spotlightApps = spotlight.onApps
@@ -117,7 +134,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dockPicker.isEnabled = Settings.dockWindowMenuEnabled
         keyboardTap.update()
         fullScreenDock.isEnabled = Settings.fullScreenDockEnabled
+        dockMover.isEnabled = Settings.dockMoveEnabled
         pointerTap.update()
+        dockGrouper.places = dockPlaces
+        dockGrouper.isBusy = { [dockMover, dockPicker] in
+            dockMover.menu.isOpen.load(ordering: .relaxed) || dockMover.session.isDragging || dockPicker.isShown
+        }
+        dockGrouper.setEnabled(Settings.dockGroupEnabled)
+        dockArranger.grouping = { Settings.dockGroupEnabled }
+        dockArranger.addedWhileOpen = { [dockGrouper] in dockGrouper.memory.added }
+        dockArranger.endGrouping = { [weak self] in
+            Settings.dockGroupEnabled = false
+            self?.dockGrouper.endForPutBack()
+        }
         wheelDrag.isEnabled = Settings.wheelDragScrollEnabled
         mice.onChange = { [weak self] in self?.applyWheelSpeed() }
         mice.start()
@@ -187,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var needsAccess: Bool {
         (Settings.snapEnabled || Settings.altTabMode != .off || Settings.clipboardKeysEnabled
             || Settings.textNavEnabled || Settings.minimizeAllEnabled || Settings.desktopKeysEnabled || Settings.spotlightSearchKeyEnabled || Settings.spotlightAppsKeyEnabled || Settings.inputSwitchEnabled || Settings.finderPathPasteEnabled || Settings.finderTrashKeyEnabled
-            || Settings.finderAddressBarEnabled || Settings.fullScreenDockEnabled || Settings.dockWindowMenuEnabled || Settings.writingPadEnabled || Settings.layoutsEnabled || Settings.wheelDragScrollEnabled || mice.wheelSpeed != 1
+            || Settings.finderAddressBarEnabled || Settings.fullScreenDockEnabled || Settings.dockWindowMenuEnabled || Settings.dockMoveEnabled || Settings.writingPadEnabled || Settings.layoutsEnabled || Settings.wheelDragScrollEnabled || mice.wheelSpeed != 1
             || features.contains { $0.wantsAccess }) && !AX.isTrusted
     }
 
@@ -291,6 +320,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Settings.dockWindowMenuEnabled.toggle()
         dockPicker.isEnabled = Settings.dockWindowMenuEnabled
         keyboardTap.update()
+        pointerTap.update()
+        if needsAccess { AX.requestAccess() }
+    }
+
+    @objc func toggleDockMove() {
+        Settings.dockMoveEnabled.toggle()
+        dockMover.isEnabled = Settings.dockMoveEnabled
         pointerTap.update()
         if needsAccess { AX.requestAccess() }
     }

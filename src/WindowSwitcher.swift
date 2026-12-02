@@ -24,6 +24,7 @@ final class WindowSwitcher {
     }
     private var lastSwitch: (pid: pid_t, window: CGWindowID?, at: Date)?
     private var entries: [SwitcherEntry] = []
+    private var groups: [SwitcherGroups.Group] = []
     private var selected = 0
     private var pendingShow: DispatchWorkItem?
 
@@ -53,7 +54,7 @@ final class WindowSwitcher {
         let start = DispatchTime.now()
         let current = focusedNow()
         if let id = current?.window { history.focused(id) }
-        entries = SwitcherSource.snapshot(recent: history.ids)
+        (entries, groups) = SwitcherSource.grouped(recent: history.ids)
         log("switcher: \(entries.count) windows in \(Self.milliseconds(since: start)) ms")
         isActive = true
         pictures.refresh(entries.compactMap(\.windowID)) { [weak self] id, picture in
@@ -66,7 +67,7 @@ final class WindowSwitcher {
         let show = DispatchWorkItem { [weak self] in
             guard let self, self.isActive else { return }
             self.pendingShow = nil
-            self.panel.show(self.entries, selected: self.selected, pictures: self.pictures)
+            self.panel.show(self.entries, selected: self.selected, pictures: self.pictures, groups: self.groups)
         }
         pendingShow = show
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.showDelay, execute: show)
@@ -124,6 +125,7 @@ final class WindowSwitcher {
         pendingShow = nil
         panel.hide()
         entries = []
+        groups = []
         isActive = false
     }
 
@@ -145,11 +147,30 @@ final class WindowSwitcher {
         }.sorted()
         let timing = String(format: "snapshot again ×10: min %.1f, median %.1f, max %.1f ms; of which the window server's "
             + "Spaces: min %.2f, median %.2f, max %.2f ms", times[0], times[5], times[9], serverTimes[0], serverTimes[5], serverTimes[9])
-        let lines = [timing] + entries.map {
-            "\($0.appName)#\($0.windowID ?? 0)\($0.isMinimized ? " minimized" : "")\($0.isOnCurrentSpace ? "" : " other Space")"
+        func describe(_ entry: SwitcherEntry) -> String {
+            "\(entry.appName)#\(entry.windowID ?? 0)\(entry.isMinimized ? " minimized" : "")\(entry.isOnCurrentSpace ? "" : " other Space")"
         }
+        let lines = [timing] + entries.map(describe)
         let own = CommandLine.arguments.contains("--own-window") ? [ownWindowReport()] : []
-        return ([header] + lines + [spacesReport()] + own).joined(separator: "\n")
+        return ([header] + lines + [groupedReport(describe)] + [spacesReport()] + own).joined(separator: "\n")
+    }
+
+    // As Alt-Tab groups them, once the windows on other Spaces have been looked for. Desktop names, app names and
+    // window numbers only.
+    private static func groupedReport(_ describe: (SwitcherEntry) -> String) -> String {
+        let until = Date(timeIntervalSinceNow: 5)
+        while SpaceElements.isSearching && Date() < until { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        let times = (0..<10).map { _ in
+            let again = DispatchTime.now()
+            _ = SwitcherSource.grouped(recent: [])
+            return Double(DispatchTime.now().uptimeNanoseconds - again.uptimeNanoseconds) / 1_000_000
+        }.sorted()
+        let (entries, groups) = SwitcherSource.grouped(recent: [])
+        let lines = groups.map { group in
+            "  \(groups.count > 1 ? group.name : "(one group, no header)"): " + entries[group.range].map(describe).joined(separator: ", ")
+        }
+        return ([String(format: "grouped as Alt-Tab shows them, ×10: min %.1f, median %.1f, max %.1f ms; %d windows in %d groups",
+                        times[0], times[5], times[9], entries.count, groups.count)] + lines).joined(separator: "\n")
     }
 
     static func milliseconds(since start: DispatchTime) -> Int {

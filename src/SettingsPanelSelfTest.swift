@@ -80,6 +80,28 @@ extension SettingsPanel {
 
     // MARK: 2. Everything the old menu had
 
+    // Two displays' desktops as the Desktops page lists them: renamed ones, full-screen apps, a VM, one that can't be told apart.
+    private static func madeUpDesktops() -> [DesktopNames.Display] {
+        func listed(_ display: String, _ space: UInt64, _ usual: String, given: String? = nil, key: String?, showing: Bool = false,
+                    fullScreen: Bool = false) -> DesktopNames.Listed {
+            .init(desktop: .init(display: display, space: space, name: given ?? usual, defaultName: usual, key: key), isShowing: showing,
+                  isFullScreen: fullScreen)
+        }
+        return [
+            DesktopNames.Display(identifier: "AAAA", name: "Built-in Retina Display", desktops: [
+                listed("AAAA", 1, "Desktop 1", given: "Work", key: "desktop:A1", showing: true),
+                listed("AAAA", 2, "Desktop 2", given: "Personal", key: "desktop:A2"),
+                listed("AAAA", 3, "Safari", key: "app:com.apple.Safari", fullScreen: true),
+                listed("AAAA", 4, "Desktop 3", key: "desktop:A3"),
+            ]),
+            DesktopNames.Display(identifier: "BBBB", name: "DELL U2720Q", desktops: [
+                listed("BBBB", 5, "Desktop 1", key: "desktop:B1", showing: true),
+                listed("BBBB", 6, "Windows 11", given: "Work PC", key: "app:com.utmapp.UTM|Windows 11", fullScreen: true),
+                listed("BBBB", 7, "Full Screen", key: nil, fullScreen: true),
+            ]),
+        ]
+    }
+
     private static func base() -> SettingsFacts {
         SettingsFacts(version: "9.9.9", saverSummary: "Screen saver after 20 min idle", setupName: "")
     }
@@ -188,6 +210,11 @@ extension SettingsPanel {
         conditional("Installing 2.0.0…") { $0.update = .installing("2.0.0") }
         conditional("Last check failed: no network") { $0.update = .failed("no network") }
         conditional("Approve in System Settings › Login Items") { $0.login = .requiresApproval }
+        check(plain.contains("The list of desktops can't be read right now"), "the Multi-Desktop page says when the list of desktops can't be read")
+        conditional("DELL U2720Q") { $0.desktops = madeUpDesktops() }
+        conditional("Type a name for any desktop and press ↩ to rename it; leave it empty for its usual name. Mission Control keeps its own labels.") {
+            $0.desktops = madeUpDesktops()
+        }
         let cameras = [EyeCamera.Camera(index: 0, name: "Test Camera", virtual: false), EyeCamera.Camera(index: 1, name: "OBS Virtual Camera", virtual: true)]
         // "Camera" alone is also the Windows page's card about a camera on a stand, so its choices stand in for it.
         for text in ["Recolour My Eyes on the Virtual Camera", "Colour", "Blue", "Strength", "30%", "90%", "Refresh List",
@@ -240,6 +267,7 @@ extension SettingsPanel {
         everything.eye = EyeFacts(installed: true, hasError: true,
                                   cameras: [EyeCamera.Camera(index: 0, name: "Test Camera", virtual: false)], separateApp: true,
                                   isStreaming: true, previewAccess: .notAsked)
+        everything.desktops = madeUpDesktops()
 
         for (name, pages) in [("real", delegate.settingsPages()), ("every conditional row", delegate.settingsPages(everything))] {
             var checked = 0
@@ -252,7 +280,7 @@ extension SettingsPanel {
                 switch row.control {
                 case .none, .note, .custom:
                     break
-                case .toggle, .button:
+                case .toggle, .button, .textField:
                     wired(row.title, row.target, row.action)
                 case .status(_, _, let button):
                     if button != nil { wired(row.title, row.target, row.action) }
@@ -491,6 +519,7 @@ extension SettingsPanel {
         facts.needsAccess = true
         facts.permissions = PermissionCheck(accessibility: false, screenRecording: false, finder: .off, finderUsed: true)
         facts.permissionsChecked = Date()
+        facts.desktops = madeUpDesktops()
         facts.eye = EyeFacts(installed: true, isOn: true, status: "On: sending to OBS Virtual Camera",
                              colors: ["blue", "ice-blue", "deep-blue", "blue-green", "green", "gray", "hazel", "amber", "brown"],
                              color: "hazel", cameras: [EyeCamera.Camera(index: 0, name: "MacBook Pro Camera", virtual: false)], isStreaming: true)

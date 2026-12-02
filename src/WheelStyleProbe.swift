@@ -74,7 +74,7 @@ enum WheelStyleProbe {
         // Every modifier change goes to a real CommandTap, read with the counters it reads in the keyboard tap.
         func modifiers(_ event: CGEvent) {
             let flags = event.flags.rawValue
-            let opened = tap.feed(.flagsChanged, flags: flags, counters: CommandTap.Counters.now)
+            let opened = tap.feed(.flagsChanged, flags: flags, counters: CommandTap.Counters.now, clock: CommandTap.uptime)
             if phase >= 0 { modifierChanges += 1 }
             switch flags & (Modifiers.control | Modifiers.command | Modifiers.option | Modifiers.shift) {
             case Modifiers.command:

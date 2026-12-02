@@ -25,6 +25,9 @@ struct SettingsFacts {
     var fontElsewhere = false
     var fontAvailable = false
     var fontApps: [FontAppIcons.App] = []
+    // Nil when the window server's list of desktops can't be read.
+    var desktops: [DesktopNames.Display]?
+    var dock = DockArrange.Facts()
 
     var allSoftware: Bool { !displays.isEmpty && displays.allSatisfy { !$0.hardware } }
 }
@@ -57,12 +60,17 @@ extension AppDelegate {
         settingsPanel.start(on: Settings.settingsPage)
         settingsPanel.onChoosePage = { Settings.settingsPage = $0 }
         settingsPanel.onOpen = { [weak self] in self?.refreshBrightnessRows() }
-        settingsPanel.onClose = { [weak self] in self?.updateEyePreview() }
+        settingsPanel.onClose = { [weak self] in
+            self?.updateEyePreview()
+            self?.desktopsWatcher.stop()
+        }
         settingsPanel.onShowPage = { [weak self] id in
             if id == Self.permissionsPageID { self?.readPermissions(logAlways: false) }
             if id == Self.eyeCameraPageID { self?.showingEyeCamera() }
+            if id == Self.desktopsPageID { self?.desktopsWatcher.start() } else { self?.desktopsWatcher.stop() }
             self?.updateEyePreview()
         }
+        desktopsWatcher.onChange = { [weak self] in self?.settingsPanel.reloadIfShown() }
         updater.onChange = { [weak self] in self?.settingsPanel.reloadIfShown() }
     }
 
@@ -128,13 +136,15 @@ extension AppDelegate {
         facts.fontElsewhere = !BundledFont.elsewhere().isEmpty
         facts.fontAvailable = BundledFont.isAvailable
         facts.fontApps = facts.fontAvailable ? FontTargets.apps() : []
+        facts.desktops = readDesktops()
+        facts.dock = readDockFacts()
         return facts
     }
 
     func settingsPages() -> [SettingsPage] { settingsPages(currentFacts()) }
 
     func settingsPages(_ facts: SettingsFacts) -> [SettingsPage] {
-        [generalPage(facts), screenSaverPage(facts), brightnessPage(facts), windowsPage(facts), keyboardPage(facts),
+        [generalPage(facts), screenSaverPage(facts), brightnessPage(facts), windowsPage(facts), desktopsPage(facts), keyboardPage(facts),
          writingPage(facts), eyeCameraPage(facts), mousePage(facts), layoutsPage(facts), permissionsPage(facts)]
     }
 
@@ -151,7 +161,7 @@ extension AppDelegate {
         return SettingsPage(id: "general", title: "General", symbol: "gearshape", tint: .systemGray, sections: secureInputSections(facts) + [
             SettingsSection(title: nil, rows: [login]),
             SettingsSection(title: "Updates", rows: updates),
-        ] + featureRequestSections(facts))
+        ] + featureRequestSections(facts) + shareSections())
     }
 
     private func screenSaverPage(_ facts: SettingsFacts) -> SettingsPage {
@@ -247,12 +257,12 @@ extension AppDelegate {
             accessToggle("⌘R Opens Spotlight, Like Win+R", #selector(toggleSpotlightSearchKey), on: Settings.spotlightSearchKeyEnabled, facts,
                          note: "Everywhere but remote desktops, so ⌘R no longer reloads a web page or replies in Mail"),
             accessToggle("⌘ Alone Opens Apps, Like the Windows Key", #selector(toggleSpotlightAppsKey), on: Settings.spotlightAppsKeyEnabled, facts,
-                         note: "Tap ⌘ and let go without pressing anything else"),
-            accessToggle("⌃⌘←/→ Switches Desktops, Like Win+Ctrl+←/→", #selector(toggleDesktopKeys), on: Settings.desktopKeysEnabled, facts,
-                         note: "One desktop or full-screen app per press; everywhere but remote desktops"),
+                         note: "Hold ⌘ for half a second and let go, without pressing anything else"),
         ]
         habits += startMenuRows(facts)
         habits += spotlightFilterRows(facts)
+        habits.append(accessToggle("⌃⌘←/→ Switches Desktops, Like Win+Ctrl+←/→", #selector(toggleDesktopKeys), on: Settings.desktopKeysEnabled,
+                                   facts, note: "One desktop or full-screen app per press; everywhere but remote desktops. Names: Multi-Desktop page"))
         var finder = [
             accessToggle("Paste a Path in Finder to Go There", #selector(toggleFinderPaste), on: Settings.finderPathPasteEnabled, facts,
                          note: "⌘V or Ctrl-V in a Finder window, no ⌘⇧G needed"),

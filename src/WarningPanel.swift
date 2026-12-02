@@ -1,13 +1,19 @@
 import AppKit
 
 final class WarningPanel {
+    var screens: () -> [NSScreen] = { NSScreen.screens }
     private var panels: [NSPanel] = []
     private var counters: [NSTextField] = []
+    private var frames: [NSRect] = []
     private(set) var isShown = false
 
     func show(secondsLeft: Int) {
+        // Built again when a screen comes, goes or moves, so no banner is left where a screen was.
+        if isShown && screens().map(\.frame) != frames { hide() }
         if !isShown {
-            NSScreen.screens.forEach(build)
+            let current = screens()
+            frames = current.map(\.frame)
+            current.forEach(build)
             isShown = true
         }
         counters.forEach { $0.stringValue = "Screen saver in \(secondsLeft)s" }

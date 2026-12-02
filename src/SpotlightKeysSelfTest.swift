@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 // --selftest spotlightkeys: which ⌘R presses are taken, that a taken one keeps its key-up and repeats, when a ⌘ on its
-// own counts as a tap, and how Spotlight's shortcut is read. Nothing opens: the handler's system side is swapped out,
+// own counts (held long enough, nothing in between), and how Spotlight's shortcut is read. Nothing opens: the handler's system side is swapped out,
 // and the event counters are the test's own, so a click while it runs changes nothing.
 extension SpotlightKeys {
     static func selfTestReport() -> String {
@@ -36,8 +36,11 @@ extension SpotlightKeys {
         let handler = SpotlightKeys()
         handler.searchKeyEnabled = true
         handler.appsKeyEnabled = true
-        var searches: [Spotlight.Shortcut] = [], offs = 0, apps = 0, unseen = 0
+        var searches: [Spotlight.Shortcut] = [], offs = 0, apps = 0, unseen = 0, short: [Int] = []
         var counters = CommandTap.Counters(keyDowns: 100, clicks: 200, scrolls: 300)
+        // The test's clock: every modifier change below comes `step` after the one before.
+        let hold = CommandTap.minimumHold
+        var clock: UInt64 = 1_000_000_000, step = hold
         var shortcut: Spotlight.Shortcut? = Spotlight.defaultShortcut
         var front: String? = editor
         var secure = false
@@ -45,12 +48,14 @@ extension SpotlightKeys {
         handler.onSearchOff = { offs += 1 }
         handler.onApps = { apps += 1 }
         handler.onAppsUnseen = { unseen += 1 }
+        handler.onTooShort = { short.append($0) }
+        handler.clock = { clock }
         handler.secureInput = { secure }
         handler.counters = { counters }
         handler.searchShortcut = { shortcut }
         handler.frontmost = { front }
         func reset() {
-            searches = []; offs = 0; apps = 0; unseen = 0
+            searches = []; offs = 0; apps = 0; unseen = 0; short = []
         }
         func key(_ code: Int, _ down: Bool, _ flags: UInt64, repeating: Bool = false) -> CGEvent? {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)!
@@ -63,6 +68,7 @@ extension SpotlightKeys {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)!
             event.type = .flagsChanged
             event.flags = CGEventFlags(rawValue: flags | 0x100)
+            clock &+= step
             return handler.handle(.flagsChanged, event) != nil
         }
 
@@ -147,6 +153,37 @@ extension SpotlightKeys {
         } == 0, "a click that wraps the counter around still counts")
         check(tap { _ = modifier(kVK_Command, true, command); _ = modifier(kVK_Command, false, 0) } == 1,
               "after all that, a plain ⌘ tap opens Apps again")
+
+        // How long ⌘ has to be held.
+        check(hold == 500_000_000, "⌘ on its own has to be held half a second: \(hold / 1_000_000) ms")
+        func held(_ ms: UInt64) -> Int {
+            step = ms * 1_000_000
+            defer { step = hold }
+            return tap { _ = modifier(kVK_Command, true, command); _ = modifier(kVK_Command, false, 0) }
+        }
+        check(held(120) == 0 && short == [120], "a quick ⌘ (120 ms) opens nothing, and the log says how long it was held: \(short)")
+        check(held(499) == 0 && short == [499], "499 ms is still too short: \(short)")
+        check(held(500) == 1 && short.isEmpty, "500 ms opens Apps")
+        check(held(3000) == 1 && short.isEmpty, "so does a long hold, 3 s")
+        step = 60_000_000
+        check(tap {
+            _ = modifier(kVK_Command, true, command); _ = modifier(kVK_RightCommand, true, command | 0x10)
+            _ = modifier(kVK_RightCommand, false, command); _ = modifier(kVK_Command, false, 0)
+        } == 0 && short == [180], "both ⌘ keys, 180 ms from the first press to the last release: too short (\(short))")
+        check(tap {
+            _ = modifier(kVK_Command, true, command); _ = key(kVK_ANSI_T, true, command); _ = key(kVK_ANSI_T, false, command)
+            _ = modifier(kVK_Command, false, 0)
+        } == 0 && short.isEmpty, "a quick ⌘T is a shortcut, not a short hold: nothing in the log")
+        step = 10_000_000_000
+        check(tap {
+            _ = modifier(kVK_Command, true, command); counters.keyDowns &+= 1; _ = modifier(kVK_Command, false, 0)
+        } == 0 && short.isEmpty, "a long hold with a key in between still opens nothing")
+        step = 100_000_000
+        front = "com.vmware.fusion"
+        check(tap { _ = modifier(kVK_Command, true, command); _ = modifier(kVK_Command, false, 0) } == 0 && short.isEmpty,
+              "in VMware Fusion a quick ⌘ isn't logged either")
+        front = editor
+        step = hold
         check(tap {
             _ = modifier(kVK_Command, true, command); _ = key(kVK_ANSI_R, true, command); _ = key(kVK_ANSI_R, false, command)
             _ = modifier(kVK_Command, false, 0)
@@ -170,7 +207,10 @@ extension SpotlightKeys {
         inert.onApps = { inertCalls += 1 }
         inert.onSearchOff = { inertCalls += 1 }
         inert.onAppsUnseen = { inertCalls += 1 }
+        inert.onTooShort = { _ in inertCalls += 1 }
         inert.secureInput = { false }
+        // Each reading is a hold later than the one before, so its ⌘ presses are long enough.
+        inert.clock = { clock &+= hold; return clock }
         inert.counters = { counters }
         inert.searchShortcut = { shortcut }
         inert.frontmost = { front }

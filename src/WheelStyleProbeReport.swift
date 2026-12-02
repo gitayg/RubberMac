@@ -161,7 +161,7 @@ struct WheelStyleProbeReport {
             check(!scrolled.isEmpty && scrolled.allSatisfy { !$0.opened },
                   "⌘ held while the wheel turned, then let go: Start would open after \(scrolled.filter(\.opened).count) of \(scrolled.count) "
                   + "(\(scrolled.map { "\($0.scrolls) scrolls" }.joined(separator: ", ")))")
-            lines.append("⌘ pressed and let go with no scroll: \(bare.count), of which \(bare.filter(\.opened).count) would open Start, as a ⌘ tap should")
+            lines.append("⌘ pressed and let go with no scroll: \(bare.count), of which \(bare.filter(\.opened).count) would open Start, as ⌘ held alone for \(CommandTap.minimumHold / 1_000_000) ms or more should")
         }
         return (lines + [failures == 0 ? "PASS" : "FAIL: \(failures) failed"]).joined(separator: "\n")
     }

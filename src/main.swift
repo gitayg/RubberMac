@@ -48,6 +48,26 @@ if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     case "spotlightkeys": print(SpotlightKeys.selfTestReport())
     case "desktopkeys": print(DesktopKeys.selfTestReport())
     case "desktopkeys-live": print(DesktopKeys.liveSelfTestReport())
+    case "desktopname": print(DesktopNameHUD.selfTestReport())
+    case "dockarrange": print(DockArrange.selfTestReport())
+    case "desktopname-live": print(DesktopNameHUD.liveSelfTestReport())
+    case "dockdim": print(DockDimmer.selfTestReport())
+    case "dockdim-live": print(DockDimmer.liveSelfTestReport())
+    case "dockmove": print(DockMover.selfTestReport())
+    case "dockmove-live":
+        // Under the real run loop: the menu it opens needs the app running.
+        app.setActivationPolicy(.accessory)
+        RunLoop.main.perform {
+            print(DockMover.liveSelfTestReport(helper: i + 2 < args.count ? args[i + 2] : nil))
+            exit(0)
+        }
+        app.run()
+    case "deskbar": print(DesktopBar.selfTestReport(folder: i + 2 < args.count ? URL(fileURLWithPath: args[i + 2]) : nil))
+    case "deskbar-live": print(DesktopBar.liveSelfTestReport(folder: i + 2 < args.count ? URL(fileURLWithPath: args[i + 2]) : nil))
+    case "dockgroup": print(DockGrouper.selfTestReport(folder: i + 2 < args.count ? URL(fileURLWithPath: args[i + 2]) : nil,
+                                                       fixtures: i + 3 < args.count ? URL(fileURLWithPath: args[i + 3]) : nil))
+    case "axwindows": print(DockPlacesProbe.report(seconds: i + 2 < args.count ? Int(args[i + 2]) ?? 90 : 90))
+    case "dockgroup-live": print(DockGrouper.liveSelfTestReport(mode: i + 2 < args.count ? args[i + 2] : "", folder: i + 3 < args.count ? URL(fileURLWithPath: args[i + 3]) : nil))
     case "spotlightkeys-live": print(SpotlightKeys.liveSelfTestReport())
     case "spotlightfilter": print(SpotlightFilter.selfTestReport())
     case "spotlightfilter-live":
@@ -93,6 +113,7 @@ if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     case "startmenu": print(StartMenu.selfTestReport())
     case "startmenu-live": print(StartMenu.liveSelfTestReport())
     case "overlay": print(LevelOverlay.selfTestReport())
+    case "overlays": print(ScreenOverlay.selfTestReport())
     case "overlay-live": print(LevelOverlay.liveSelfTestReport())
     case "dimmer": print(BackgroundDimmer.selfTestReport())
     case "dimmer-live": print(BackgroundDimmer.liveSelfTestReport())
@@ -101,6 +122,7 @@ if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     case "dockscreen": print(DockScreen.selfTestReport())
     case "dockscreen-live": print(DockScreen.liveSelfTestReport())
     case "requests": print(FeatureRequest.selfTestReport())
+    case "share": print(ShareRubberMAC.selfTestReport())
     case "wheelstyle": print(WheelStyle.selfTestReport())
     case "wheelzoom-probe": print(WheelStyle.zoomProbeReport())
     case "wheelzoom-live": print(WheelStyle.zoomLiveSelfTestReport())

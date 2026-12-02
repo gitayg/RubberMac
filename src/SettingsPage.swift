@@ -12,6 +12,8 @@ struct SettingsRow {
         case status(String, isOn: Bool?, button: String?)
         case custom(NSView)
         case note
+        // Text that's sent to the action when ↩ is pressed or the field is left, with what shows while it's empty.
+        case textField(String, placeholder: String)
     }
 
     var title: String
@@ -31,14 +33,15 @@ struct SettingsRow {
     }
 
     func matches(_ query: String) -> Bool {
-        title.localizedCaseInsensitiveContains(query) || note?.localizedCaseInsensitiveContains(query) == true
+        if case .textField(let text, _) = control, text.localizedCaseInsensitiveContains(query) { return true }
+        return title.localizedCaseInsensitiveContains(query) || note?.localizedCaseInsensitiveContains(query) == true
     }
 
     // Whether the other row is laid out the same, so the views can stay and just take its state.
     func hasSameShape(as other: SettingsRow) -> Bool {
         guard title == other.title, note == other.note else { return false }
         switch (control, other.control) {
-        case (.none, .none), (.toggle, .toggle), (.custom, .custom), (.note, .note): return true
+        case (.none, .none), (.toggle, .toggle), (.custom, .custom), (.note, .note), (.textField, .textField): return true
         case (.popup(let mine), .popup(let theirs)): return mine.map(\.title) == theirs.map(\.title)
         case (.button(let mine, _), .button(let theirs, _)): return mine == theirs
         case (.status(let a, let b, let c), .status(let d, let e, let f)): return a == d && b == e && c == f
