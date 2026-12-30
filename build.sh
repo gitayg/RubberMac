@@ -8,7 +8,7 @@ APP="$HOME/Applications/RubberMAC.app"
 . ./signing.sh
 
 mkdir -p build
-swiftc -O -o build/ScreenTools src/*.swift
+swiftc -O -import-objc-header src/VirtualDisplay.h -o build/ScreenTools src/*.swift
 
 pkill -x ScreenTools || true
 mkdir -p "$APP/Contents/MacOS"

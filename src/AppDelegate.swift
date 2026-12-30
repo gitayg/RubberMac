@@ -65,13 +65,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Each starts itself and keeps its own settings, taps and windows.
     private let features: [Feature] = [StartMenu.shared, LevelOverlay.shared, BackgroundDimmer.shared, InputPerApp.shared, DockScreen.shared,
                                        WheelStyle.shared, WindowReset.shared, OpenOnScreen.shared, ScreenResolution.shared,
-                                       SpotlightFilter.shared]
+                                       SpotlightFilter.shared, ExtraScreen.shared]
     // The last reading of Finder control and when the permissions were last read, for the Permissions page.
     var finderState: PermissionCheck.FinderState?
     var permissionsChecked: Date?
     var lastPermissionLine = ""
     // Whether the separate camrelay app is running, read when the Eye Color Camera page is shown rather than each render.
     var eyeSeparateApp = false
+    // Why the last Paste on the Extra Screen page didn't help.
+    var extraScreenNoteProblem: String?
 
     init(lockWarning: LockWarning) {
         self.lockWarning = lockWarning
@@ -95,6 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         eyePreview.onChange = { [weak self] in
             if self?.settingsPanel.shown == Self.eyeCameraPageID { self?.settingsPanel.reloadIfShown() }
+        }
+
+        layouts.onSettled = { ExtraScreen.shared.screensSettled() }
+        ExtraScreen.shared.onChange = { [weak self] in
+            if self?.settingsPanel.shown == Self.extraScreenPageID { self?.settingsPanel.reloadIfShown() }
         }
 
         log("accessibility: \(AX.isTrusted ? "granted" : "not granted")")
@@ -202,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         eyeCamera.shutdown()
+        ExtraScreen.shared.saveWindows()
     }
 
     // Starts whichever taps are wanted but aren't running, as they can't start until Accessibility is on.

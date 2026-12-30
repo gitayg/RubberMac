@@ -14,7 +14,7 @@ DMG="dist/RubberMAC-$VERSION.dmg"
 . ./signing.sh
 
 mkdir -p build dist
-swiftc -O -o build/ScreenTools src/*.swift
+swiftc -O -import-objc-header src/VirtualDisplay.h -o build/ScreenTools src/*.swift
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"

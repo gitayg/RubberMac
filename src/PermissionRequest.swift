@@ -28,7 +28,8 @@ enum PermissionRequest {
                 writing pad can read the window you're replying to. macOS calls the permission for this Screen \
                 Recording.
 
-                Window pictures are kept in memory only, and nothing leaves your Mac. Without it, RubberMAC still \
+                Window pictures are kept in memory only, and nothing leaves your Mac, unless you connect an Extra Screen: \
+                that screen's picture then goes to your other computer. Without it, RubberMAC still \
                 works and shows each window's app icon and place on the screen instead.
 
                 Next, turn on RubberMAC in System Settings.

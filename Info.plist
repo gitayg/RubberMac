@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.35.0</string>
+	<string>1.36.0</string>
 	<key>CFBundleVersion</key>
-	<string>60</string>
+	<string>61</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
 	<key>LSUIElement</key>
@@ -26,6 +26,8 @@
 	<string>When you paste a folder's path in Finder, RubberMAC moves the Finder window to that folder. When you pick Terminal on the Writing page, it sets the font of Terminal's default profile.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>The Eye Color Camera reads your camera to recolour your eyes and sends the picture to the virtual camera, and shows you that picture as a preview.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Extra Screen sends this Mac's picture straight to your other computer on the same cable or Wi-Fi.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

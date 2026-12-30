@@ -28,6 +28,7 @@ struct SettingsFacts {
     // Nil when the window server's list of desktops can't be read.
     var desktops: [DesktopNames.Display]?
     var dock = DockArrange.Facts()
+    var extra = ExtraScreenFacts()
 
     var allSoftware: Bool { !displays.isEmpty && displays.allSatisfy { !$0.hardware } }
 }
@@ -138,13 +139,14 @@ extension AppDelegate {
         facts.fontApps = facts.fontAvailable ? FontTargets.apps() : []
         facts.desktops = readDesktops()
         facts.dock = readDockFacts()
+        facts.extra = readExtraScreen()
         return facts
     }
 
     func settingsPages() -> [SettingsPage] { settingsPages(currentFacts()) }
 
     func settingsPages(_ facts: SettingsFacts) -> [SettingsPage] {
-        [generalPage(facts), screenSaverPage(facts), brightnessPage(facts), windowsPage(facts), desktopsPage(facts), keyboardPage(facts),
+        [generalPage(facts), screenSaverPage(facts), brightnessPage(facts), extraScreenPage(facts), windowsPage(facts), desktopsPage(facts), keyboardPage(facts),
          writingPage(facts), eyeCameraPage(facts), mousePage(facts), layoutsPage(facts), permissionsPage(facts)]
     }
 

@@ -4,6 +4,7 @@ import AppKit
 enum LayoutWindows {
     struct Live {
         let element: AXUIElement
+        let pid: pid_t
         let title: String
         let index: Int
         let frame: CGRect
@@ -51,7 +52,7 @@ enum LayoutWindows {
     }
 
     // Several running copies of one app (rare) share a bundle ID; treat their windows as one list.
-    private static func appsByBundle() -> [(String, [NSRunningApplication])] {
+    static func appsByBundle() -> [(String, [NSRunningApplication])] {
         let mine = getpid()
         var order: [String] = []
         var apps: [String: [NSRunningApplication]] = [:]
@@ -63,13 +64,13 @@ enum LayoutWindows {
         return order.map { ($0, apps[$0]!) }
     }
 
-    private static func windows(of apps: [NSRunningApplication]) -> [Live] {
+    static func windows(of apps: [NSRunningApplication]) -> [Live] {
         var result: [Live] = []
         for app in apps {
             for element in AX.windows(of: app.processIdentifier) {
                 guard let frame = AX.frame(of: element), frame.width > 0, frame.height > 0 else { continue }
-                result.append(Live(element: element, title: AX.string(element, kAXTitleAttribute) ?? "", index: result.count,
-                                   frame: frame, minimized: AX.bool(element, kAXMinimizedAttribute) ?? false))
+                result.append(Live(element: element, pid: app.processIdentifier, title: AX.string(element, kAXTitleAttribute) ?? "",
+                                   index: result.count, frame: frame, minimized: AX.bool(element, kAXMinimizedAttribute) ?? false))
             }
         }
         return result

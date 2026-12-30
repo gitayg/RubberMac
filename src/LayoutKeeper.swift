@@ -16,6 +16,9 @@ final class LayoutKeeper {
     // Whether a layout has been saved for the current monitor setup.
     var hasSavedLayout: Bool { store.snapshots[DisplaySetup.currentKey()] != nil }
 
+    // Called once the displays have settled and a saved layout, if any, is back.
+    var onSettled: () -> Void = {}
+
     private let store: LayoutStore
     private var saveTimer: Timer?
     private var settle: DispatchWorkItem?
@@ -130,6 +133,7 @@ final class LayoutKeeper {
         } else if AX.isTrusted {
             restore(reason: "re-dock restore")
         }
+        onSettled()
         resumeSaving()
     }
 

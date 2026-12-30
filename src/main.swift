@@ -26,7 +26,7 @@ Settings.register()
 
 let app = NSApplication.shared
 
-// --selftest ddc|windows|switch|previews|previews-fullscreen|pad|padkeys|finder|finder-bar|finder-trash|tap|dock|dockmenu|dockmenu-ui|usage|camera|layouts|input|mouse|update|update-install|update-trust|permissions|eyecamera|eyepreview|settings|settings-live prints a diagnostic report and exits (run inside the
+// --selftest extrascreen|extrascreen-live|ddc|windows|switch|previews|previews-fullscreen|pad|padkeys|finder|finder-bar|finder-trash|tap|dock|dockmenu|dockmenu-ui|usage|camera|layouts|input|mouse|update|update-install|update-trust|permissions|eyecamera|eyepreview|settings|settings-live prints a diagnostic report and exits (run inside the
 // signed app so Accessibility applies: open -n --stdout <file> "RubberMAC.app" --args --selftest windows).
 if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     switch args[i + 1] {
@@ -132,6 +132,16 @@ if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     case "openonscreen-live": print(OpenOnScreen.liveSelfTestReport())
     case "resolution": print(ScreenResolution.selfTestReport())
     case "resolution-live": print(ScreenResolution.liveSelfTestReport())
+    case "extrascreen": print(ExtraScreen.selfTestReport())
+    case "extrascreen-live":
+        guard i + 2 < args.count else { print("usage: --selftest extrascreen-live <file with an access note, or -> [seconds]"); break }
+        // Under the real run loop: a new screen is only announced there.
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            print(await ExtraScreen.liveSelfTestReport(note: args[i + 2] == "-" ? nil : URL(fileURLWithPath: args[i + 2]), seconds: i + 3 < args.count ? Double(args[i + 3]) ?? 5 : 5))
+            exit(0)
+        }
+        app.run()
     case "secureinput": print(SecureInput.selfTestReport())
     case "secureinput-live": print(SecureInput.liveSelfTestReport())
     case "eyelive":
