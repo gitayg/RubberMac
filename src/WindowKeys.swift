@@ -6,7 +6,6 @@ import Carbon.HIToolbox
 final class WindowKeys: TapHandler {
     var isEnabled = false
     var keys: SnapKeys = .command
-    var grid = SnapGrid.standard
     var isActive: Bool { isEnabled }
 
     private var swallowedKeyUps: Set<Int> = []
@@ -22,7 +21,7 @@ final class WindowKeys: TapHandler {
         swallowedKeyUps.insert(keyCode)
         // Holding the keys would otherwise fling the window across every screen.
         guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
-        DispatchQueue.main.async { [grid] in WindowSnapper.snap(command, grid: grid) }
+        DispatchQueue.main.async { WindowSnapper.snap(command) }
         return nil
     }
 

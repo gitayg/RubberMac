@@ -40,10 +40,10 @@ final class ExtraScreenEncoder {
 
     deinit { if let session { VTCompressionSessionInvalidate(session) } }
 
-    func encode(_ image: CVImageBuffer) {
+    func encode(_ image: CVImageBuffer, whole: Bool = false) {
         let time = CMClockGetTime(CMClockGetHostTimeClock())
         VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: time, duration: .invalid,
-                                        frameProperties: nil, infoFlagsOut: nil) { [output] status, _, sample in
+                                        frameProperties: whole ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil, infoFlagsOut: nil) { [output] status, _, sample in
             guard status == noErr, let sample, let bytes = Self.byteStream(sample) else { return output(Data()) }
             output(bytes)
         }

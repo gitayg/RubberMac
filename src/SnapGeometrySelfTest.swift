@@ -1,6 +1,7 @@
 import CoreGraphics
 
-// --selftest snap: where ⌘+arrows put a window on a 2 × 2 grid, and that ⌘↑ pressed again maximizes. Pure geometry
+// --selftest snap: where ⌘+arrows put a window on a 2 × 2 grid and across screens with a grid each, and that ⌘↑
+// pressed again maximizes. Pure geometry
 // on a made-up screen, so no window moves.
 extension SnapGeometry {
     static func selfTestReport() -> String {
@@ -66,6 +67,25 @@ extension SnapGeometry {
         check(snap(leftHalf, .right) == .frame(rightHalf), "⌘→ on the left half goes to the right half")
         check(snap(topLeft, .down) == .frame(leftHalf), "⌘↓ on the top-left quarter goes to the left half")
         check(snap(bottomLeft, .down) == .minimize, "⌘↓ on the bottom-left quarter minimizes it")
+
+        // Each screen's own grid, on three in a row: 4 × 1, then 2 × 3, then 3 × 2.
+        func beside(_ x: CGFloat, _ columns: Int, _ rows: Int) -> ScreenArea {
+            ScreenArea(frame: screen.frame.offsetBy(dx: x, dy: 0), visible: screen.visible.offsetBy(dx: x, dy: 0), grid: SnapGrid(columns: columns, rows: rows))
+        }
+        let three = [beside(-1920, 4, 1), beside(0, 2, 3), beside(1920, 3, 2)]
+        func at(_ index: Int, _ column: Int, _ row: Int?) -> CGRect { pane(three[index], three[index].grid, column: column, row: row) }
+        func across(_ window: CGRect, _ direction: SnapDirection) -> SnapResult? { target(for: window, direction, screens: three) }
+        let firsts = three.map { across($0.visible.insetBy(dx: 300, dy: 200), .left) }
+        check(firsts == [.frame(at(0, 0, nil)), .frame(at(1, 0, nil)), .frame(at(2, 0, nil))] && [0, 1, 2].map { at($0, 0, nil).width } == [480, 960, 640],
+              "⌘← on each screen snaps to that screen's own columns: 4, 2 and 3")
+        check(across(at(0, 3, nil), .right) == .frame(at(1, 0, nil)) && across(at(1, 1, nil), .right) == .frame(at(2, 0, nil))
+              && across(at(2, 0, nil), .left) == .frame(at(1, 1, nil)) && across(at(1, 0, nil), .left) == .frame(at(0, 3, nil)),
+              "past the edge, a window takes a column of the next screen's grid")
+        check(across(at(1, 1, 0), .right) == .frame(at(2, 0, 0)) && across(at(1, 1, 2), .right) == .frame(at(2, 0, 1))
+              && across(at(2, 0, 0), .left) == .frame(at(1, 1, 0)) && across(at(2, 0, 1), .left) == .frame(at(1, 1, 2)),
+              "a top or bottom pane stays at the top or bottom, however many rows the next screen has")
+        check(across(at(1, 1, 1), .right) == .frame(at(2, 0, nil)) && across(at(1, 0, 1), .left) == .frame(at(0, 3, nil)),
+              "the middle of three rows becomes the full column where there's no middle row")
 
         return (lines + [failures == 0 ? "PASS" : "FAIL: \(failures) failed"]).joined(separator: "\n")
     }

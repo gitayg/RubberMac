@@ -155,6 +155,7 @@ final class SettingsRowView: NSView {
 
     @objc private func controlUsed(_ sender: Any) {
         guard let action = row.action else { return }
+        if let key = row.key { (sender as? NSView)?.identifier = NSUserInterfaceItemIdentifier(key) }
         perform(action, row.target, sender, row.closesPanel)
     }
 

@@ -22,6 +22,7 @@ extension SettingsPanel {
         let delegate = AppDelegate(lockWarning: LockWarning(timeoutOverride: nil))
         parityChecks(delegate, check)
         wiringChecks(delegate, check)
+        SnapGridSelfTest.checks(delegate, check)
         widgetChecks(check)
         swatchChecks(delegate, check)
         drawChecks(delegate, folder: folder, check)
@@ -103,7 +104,8 @@ extension SettingsPanel {
     }
 
     private static func base() -> SettingsFacts {
-        SettingsFacts(version: "9.9.9", saverSummary: "Screen saver after 20 min idle", setupName: "")
+        SettingsFacts(version: "9.9.9", saverSummary: "Screen saver after 20 min idle", setupName: "",
+                      tiles: WindowTileFacts(screens: [.init(id: 9001, key: "1:1:1", name: "Built-in Retina Display")]))
     }
 
     private static func strings(_ pages: [SettingsPage]) -> Set<String> {
@@ -523,6 +525,8 @@ extension SettingsPanel {
         facts.eye = EyeFacts(installed: true, isOn: true, status: "On: sending to OBS Virtual Camera",
                              colors: ["blue", "ice-blue", "deep-blue", "blue-green", "green", "gray", "hazel", "amber", "brown"],
                              color: "hazel", cameras: [EyeCamera.Camera(index: 0, name: "MacBook Pro Camera", virtual: false)], isStreaming: true)
+
+        facts.extra = ExtraScreen.sampleFacts
 
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let panel = SettingsPanel()

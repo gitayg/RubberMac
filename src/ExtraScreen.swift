@@ -1,10 +1,9 @@
 import AppKit
 
-// Another computer's screen as one more screen of this Mac. The IT-AI agent on it sets it up once and says where it is;
-// the picture goes straight to it over the cable or Wi-Fi.
-final class ExtraScreen: Feature {
-    static let shared = ExtraScreen()
-
+// Another computer's screen as one more screen of this Mac. Its IT-AI agent shows the picture, which goes straight to it
+// over the cable or Wi-Fi; the hub only gives leave. With an older hub or agent, the agent sets the computer up once for
+// SSH and a player instead. One of these for each computer; ExtraScreens has them all.
+final class ExtraScreen {
     enum State: Equatable {
         case off
         case working(String)
@@ -21,90 +20,76 @@ final class ExtraScreen: Feature {
             onChange?()
         }
     }
-    private(set) var machine: ExtraScreenMachine?
-    private(set) lazy var access = ExtraScreenAccess(hub: Settings.extraScreenHub, device: Settings.extraScreenDevice,
-                                                             token: token.read(for: Settings.extraScreenHub))
+    private(set) var computer: ExtraScreenComputer { didSet { if computer != oldValue { onSave?() } } }
+    var device: String { computer.device }
+    var name: String { computer.machine?.name ?? device }
+    private(set) var machine: ExtraScreenMachine? { get { computer.machine } set { computer.machine = newValue } }
+    private(set) lazy var access = ExtraScreenAccess(hub: computer.hub, device: device, token: token.read(for: computer.hub))
     var onChange: (() -> Void)?
+    var onSave: (() -> Void)?
+    // Its screen is there now, and has to go where it belongs.
+    var onScreen: (() -> Void)?
 
     private let ssh: ExtraScreenSSH
     private let token: ExtraScreenToken
     var hub = { (access: ExtraScreenAccess) in ExtraScreenHub(access: access) }
+    var pause = Duration.seconds(15)
     let windows: ExtraScreenWindows
     // The windows are put back again once a saved layout for all the screens has had its turn.
     private var windowsDue = false
     private var task: Task<Void, Never>?
-    private(set) var player: Process?
+    private(set) var line: ExtraScreenLine?
     private var host: String?
     private(set) var display: ExtraScreenDisplay?
     private(set) var streamer: ExtraScreenStreamer?
 
-    init(ssh: ExtraScreenSSH = .shared, token: ExtraScreenToken = .shared, windows: ExtraScreenWindows? = nil) {
+    init(_ computer: ExtraScreenComputer, ssh: ExtraScreenSSH, token: ExtraScreenToken, windows: ExtraScreenWindows) {
+        self.computer = computer
         self.ssh = ssh
         self.token = token
-        self.windows = windows ?? ExtraScreenWindows(file: ssh.folder.appendingPathComponent("windows.json"))
-        machine = Settings.extraScreenMachine.flatMap { $0.device == Settings.extraScreenDevice ? $0 : nil }
-    }
-
-    var wantsAccess: Bool { false }
-    func restartTaps() {}
-    func start() {
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) {
-            [weak self] _ in self?.windows.screensChanged()
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) {
-            [weak self] note in (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication).map { self?.opened($0) }
-        }
-        if Settings.extraScreenOn { connect(asked: false) }
+        self.windows = windows
     }
 
     var isOff: Bool {
         switch state { case .off, .failed: true; default: false }
     }
 
-    // Whatever the text has: a whole access note, or just one of the three. False when it has none.
+    // A newer token for it, or the same computer on another hub. False when the keychain won't have it.
     @discardableResult
-    func take(note: String) -> Bool {
-        let found = ExtraScreenAccess.parse(note)
-        var next = access
-        if !found.hub.isEmpty { next.hub = found.hub }
-        if !found.device.isEmpty { next.device = found.device }
-        if !found.token.isEmpty { next.token = found.token }
-        guard !(found.hub + found.device + found.token).isEmpty else { return false }
-        save(next, tokenGiven: !found.token.isEmpty)
-        return true
-    }
-
-    func save(_ new: ExtraScreenAccess, tokenGiven: Bool = false) {
-        let next = access.changed(to: new, tokenGiven: tokenGiven)
-        guard next != access else { return }
-        if (next.token, next.hub) != (access.token, access.hub), !token.write(next.token, for: next.hub) {
-            state = .failed("The token couldn't be saved in your keychain.")
-            return
-        }
-        if next.device != access.device || (!access.hub.isEmpty && next.hub != access.hub) {
-            // The picture never goes on to a computer that isn't the one filled in.
-            if !isOff {
+    func take(_ new: ExtraScreenAccess) -> Bool {
+        guard new != access else { return true }
+        guard token.write(new.token, for: new.hub) else { return false }
+        if new.hub != access.hub {
+            // Another hub may mean another computer by the same address, and the picture never just goes on to that.
+            if !isOff, !access.hub.isEmpty {
                 saveWindows()
                 disconnect()
             }
-            machine = nil
-            Settings.extraScreenMachine = nil
-            Settings.extraScreenRate = nil
+            computer.machine = nil
+            computer.rate = nil
         }
-        access = next
-        Settings.extraScreenHub = next.hub
-        Settings.extraScreenDevice = next.device
+        access = new
+        computer.hub = new.hub
         if case .failed = state { state = .off } else { onChange?() }
+        return true
+    }
+
+    func put(at origin: CGPoint, setup: String) { computer.put(at: origin, setup: setup) }
+
+    func setRate(_ id: String) {
+        guard id != computer.rate else { return }
+        computer.rate = id
+        applyRate()
     }
 
     func connect(asked: Bool = true) {
         guard isOff else { return }
-        guard machine != nil || access.isComplete else { state = .failed("Paste the access note, or fill in the three fields, first."); return }
+        guard machine?.isSetUpForSSH == true || access.isComplete else { state = .failed("Paste a new access note for it first."); return }
         guard CGPreflightScreenCaptureAccess() || (asked && CGRequestScreenCaptureAccess()) else {
-            state = .failed("Extra Screen needs Screen Recording. Turn it on on the Permissions page, then connect again.")
+            state = .failed("Extra Screens needs Screen Recording. Turn it on on the Permissions page, then connect again.")
             return
         }
-        Settings.extraScreenOn = true
+        computer.isOn = true
         state = .working("Connecting…")
         let last = task
         task = Task { @MainActor [self] in
@@ -114,56 +99,192 @@ final class ExtraScreen: Feature {
                 state = .failed((error as? ExtraScreenError)?.message ?? error.localizedDescription)
             }
             if !Task.isCancelled {
-                Settings.extraScreenOn = false
+                computer.isOn = false
                 if case .failed = state {} else { state = .off }
             }
         }
     }
 
     func disconnect() {
-        Settings.extraScreenOn = false
+        computer.isOn = false
         task?.cancel()
-        player?.terminate()
+        line?.stop()
         state = .off
     }
 
     // Changes the other screen's rate under the picture, which goes on.
     func applyRate() {
-        guard case .on = state, let host, let machine, let rate = rate(machine) else { return onChange?() ?? () }
+        guard case .on = state, let machine, let rate = rate(machine) else { return onChange?() ?? () }
+        guard let host else {
+            let hub = hub(access)
+            Task { @MainActor [weak self] in
+                do {
+                    _ = try await hub.screen(.rate, mode: rate.id)
+                    log("extra screen: \(rate.title) set")
+                } catch { log("extra screen: \(rate.title) couldn't be set: \(Self.words(error))") }
+                self?.onChange?()
+            }
+            return
+        }
         let ssh = ssh
         Task { @MainActor [weak self] in
-            let result = try? await ExtraScreenSSH.run("/usr/bin/ssh", ssh.arguments(user: machine.user, host: host, command: "rate \(rate.id)"), timeout: 12)
+            let result = try? await ExtraScreenSSH.run("/usr/bin/ssh", ssh.arguments(machine, host: host, command: "rate \(rate.id)"), timeout: 12)
             log("extra screen: \(rate.title) \(result?.status == 0 ? "set" : "couldn't be set: \(result?.errors.suffix(200) ?? "")")")
             self?.onChange?()
         }
     }
 
-    // Also takes RubberMAC's key and helper off the other computer, if it can still be reached.
+    // Also gives up the screen, and takes RubberMAC's key and helper off the other computer if they're there and it can
+    // still be reached.
     func forget() {
         disconnect()
         let hub = hub(access), ssh = ssh
-        if access.isComplete, machine != nil {
+        if access.isComplete, let machine {
             Task {
+                if machine.fingerprint != nil { _ = try? await hub.screen(.close) }
+                guard machine.isSetUpForSSH else { return }
                 guard let key = try? await ssh.publicKey() else { return }
                 let answer = try? await hub.run(ExtraScreenRemote.remove(publicKey: key))
                 log("extra screen: \(answer?.contains("REMOVED") == true ? "took" : "couldn't take") the key off the other computer")
             }
         }
-        windows.forget(access.device)
-        save(ExtraScreenAccess())
-        machine = nil
-        Settings.extraScreenMachine = nil
-        onChange?()
+        windows.forget(device)
+        ssh.forget(device)
+        token.write("")
     }
 
     // MARK: Staying on
 
+    enum Way: Equatable { case agent(ExtraScreenOffer), ssh, stayOff }
+
     @MainActor
     private func keepOn(asked: Bool) async throws {
+        switch try await way(asked: asked) {
+        case .agent(let offer): try await keepOnByAgent(offer)
+        case .ssh: try await keepOnBySSH(asked: asked)
+        case .stayOff: break
+        }
+    }
+
+    // The agent itself when it can; what was set up over SSH otherwise. Once the agent has shown the screen, it's the one
+    // to give leave: turned off by the owner, or with a token that's no longer good, SSH doesn't get around that.
+    @MainActor
+    func way(asked: Bool) async throws -> Way {
+        let hasSSH = machine?.isSetUpForSSH == true, wasGiven = machine?.fingerprint != nil
+        guard access.isComplete else { return .ssh }
+        state = .working("Asking IT-AI for its screen…")
+        while true {
+            do { return .agent(try await open(unattended: !asked)) } catch let refusal as ExtraScreenRefusal {
+                log("extra screen: \(refusal.message)")
+                switch refusal.kind {
+                case .endedThere: return .stayOff
+                case .old: return .ssh
+                case .unreachable where hasSSH: return .ssh
+                case _ where hasSSH && !wasGiven: return .ssh
+                case .notReady, .unreachable: break
+                case .unsupported, .notAllowed, .turnedOff, .token: throw ExtraScreenError(message: refusal.message, isFinal: true)
+                }
+                state = .waiting(refusal.message)
+                try await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    // A ticket for the screen, at the refresh rate chosen.
+    @MainActor
+    private func open(unattended: Bool) async throws -> ExtraScreenOffer {
+        let from = access, hub = hub(from)
+        // SSH needs no hub, so one that's out of reach doesn't hold it up for long.
+        let answer = try await hub.screen(.open, unattended: unattended, within: machine?.isSetUpForSSH == true ? 10 : 60)
+        try Task.checkCancellation()
+        // It was given another hub meanwhile.
+        guard access.hub == from.hub else { throw CancellationError() }
+        guard var offer = ExtraScreenOffer(answer, device: from.device) else {
+            throw ExtraScreenRefusal(kind: .unreachable, message: "The IT-AI hub gave an answer RubberMAC can't read.")
+        }
+        if let machine, machine.isSetUpForSSH { offer.machine.keepSSH(of: machine) }
+        keep(offer.machine)
+        if let rate = rate(offer.machine), rate.id != offer.machine.current {
+            do { _ = try await hub.screen(.rate, mode: rate.id) } catch { log("extra screen: \(rate.title) couldn't be set: \(Self.words(error))") }
+            try Task.checkCancellation()
+        }
+        return offer
+    }
+
+    @MainActor
+    private func keepOnByAgent(_ first: ExtraScreenOffer) async throws {
+        var offer: ExtraScreenOffer? = first, misses = 0
+        while true {
+            try Task.checkCancellation()
+            if offer == nil {
+                guard case .agent(let new) = try await wayByAgent() else { return }
+                offer = new
+            }
+            guard let now = offer else { return }
+            state = .working("Connecting to \(now.machine.name)…")
+            let opened = await ExtraScreenLink.open(now)
+            if Task.isCancelled, case .on(let link, _) = opened { link.finish() }
+            try Task.checkCancellation()
+            switch opened {
+            case .on(let link, let how):
+                misses = 0
+                switch try await show(now.machine, over: link, how) {
+                case .byHand: return
+                case .failed(let why): throw ExtraScreenError(message: why, isFinal: true)
+                case .needsTicket: offer = nil
+                case .lost: break
+                }
+                state = .working("Connecting to \(now.machine.name) again…")
+                try await Task.sleep(for: .seconds(1))
+            case .refused("device", _): return
+            case .refused("ticket", _), .refused("expired", _):
+                offer = nil
+                try await Task.sleep(for: .seconds(1))
+            case .refused(_, let why):
+                state = .waiting(why)
+                try await Task.sleep(for: pause)
+            case .unreachable:
+                misses += 1
+                state = .waiting(Self.outOfReach(now.machine.name))
+                // A short cut is over soon, and the same ticket is still good. After a longer one it may be elsewhere.
+                try await Task.sleep(for: misses < 4 ? .seconds(1) : pause)
+                if misses >= 3 { offer = nil }
+            }
+        }
+    }
+
+    // A new ticket for a screen that was on. It was given leave before, so nothing here falls back to SSH.
+    @MainActor
+    private func wayByAgent() async throws -> Way {
+        while true {
+            do { return .agent(try await open(unattended: true)) } catch let refusal as ExtraScreenRefusal {
+                log("extra screen: \(refusal.message)")
+                switch refusal.kind {
+                case .endedThere: return .stayOff
+                case .notReady, .unreachable, .old: break
+                case .unsupported, .notAllowed, .turnedOff, .token: throw ExtraScreenError(message: refusal.message, isFinal: true)
+                }
+                state = .waiting(refusal.message)
+                try await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    private static func outOfReach(_ name: String) -> String {
+        "Can't reach \(name) over your network. Is it on, and on the same cable or Wi-Fi? "
+            + "If macOS asked about your local network, RubberMAC has to be allowed under Privacy & Security › Local Network."
+    }
+
+    private static func words(_ error: Error) -> String {
+        (error as? ExtraScreenRefusal)?.message ?? (error as? ExtraScreenError)?.message ?? error.localizedDescription
+    }
+
+    @MainActor
+    private func keepOnBySSH(asked: Bool) async throws {
         var asked = asked
         while true {
             try Task.checkCancellation()
-            if machine == nil { try await setUp(asked: asked) } else if machine?.helper != ExtraScreenRemote.helperHash, access.isComplete {
+            if machine?.isSetUpForSSH != true { try await setUp(asked: asked) } else if machine?.helper != ExtraScreenRemote.helperHash, access.isComplete {
                 // An older helper still shows the picture, so an expired token or a hub that's down doesn't stop it.
                 do { try await setUp(asked: asked) } catch {
                     try Task.checkCancellation()
@@ -172,24 +293,33 @@ final class ExtraScreen: Feature {
             }
             asked = false
             guard let machine else { throw ExtraScreenError(message: "The other computer isn't set up yet.", isFinal: true) }
+            try ssh.trustIfNew(machine)
             guard let found = await locate(machine) else {
                 try Task.checkCancellation()
-                state = .waiting("Can't reach \(machine.name) over your network. Is it on, and on the same cable or Wi-Fi? "
-                                 + "If macOS asked about your local network, RubberMAC has to be allowed under Privacy & Security › Local Network.")
-                try await Task.sleep(for: .seconds(15))
+                state = .waiting(Self.outOfReach(machine.name))
+                try await Task.sleep(for: pause)
                 continue
             }
             try Task.checkCancellation()
             keep(found.machine)
-            if try await show(found) { return }
+            let player = try ExtraScreenPlayer(ssh.arguments(found.machine, host: found.host, command: "play \(rate(found.machine)?.id ?? "-")"),
+                                               name: found.machine.name)
+            host = found.host
+            defer { host = nil }
+            switch try await show(found.machine, over: player, found.link) {
+            case .byHand: return
+            case .failed(let why): throw ExtraScreenError(message: why, isFinal: true)
+            case .lost, .needsTicket: break
+            }
             state = .working("Connecting to \(machine.name) again…")
             try await Task.sleep(for: .seconds(1))
         }
     }
 
     private func keep(_ new: ExtraScreenMachine) {
+        var new = new
+        if new.fingerprint == nil { new.fingerprint = machine?.fingerprint }
         machine = new
-        Settings.extraScreenMachine = new
     }
 
     @MainActor
@@ -200,8 +330,8 @@ final class ExtraScreen: Feature {
                                      progress: { [weak self] in self?.state = .working($0) })
         let found = try await setup.run()
         try Task.checkCancellation()
-        // Another computer was filled in meanwhile.
-        guard access.hub == from.hub, access.device == from.device else { throw CancellationError() }
+        // It was given another hub meanwhile.
+        guard access.hub == from.hub else { throw CancellationError() }
         keep(found)
     }
 
@@ -217,76 +347,61 @@ final class ExtraScreen: Feature {
         return await ExtraScreenFinder.find(told, ssh: ssh)
     }
 
-    // True when someone closed it on the other computer or stopped the capture from the menu bar, so it stays off.
+    // The picture over a line that's ready, until it ends. Stopped from the menu bar counts as by hand.
     @MainActor
-    private func show(_ found: ExtraScreenFinder.Found) async throws -> Bool {
-        let machine = found.machine
-        let mode = machine.currentMode ?? ExtraScreenMachine.Mode(id: "-", width: 1920, height: 1080, hertz: 60)
-        let screen = try ExtraScreenDisplay(name: "\(machine.name) (Extra Screen)", device: machine.device, width: mode.width, height: mode.height)
+    private func show(_ machine: ExtraScreenMachine, over line: ExtraScreenLine, _ link: ExtraScreenFinder.Link) async throws -> ExtraScreenEnd {
+        let streamer = ExtraScreenStreamer(line: line)
+        self.line = line
+        self.streamer = streamer
+        defer { self.line = nil; self.streamer = nil }
+        let screen: ExtraScreenDisplay, mode = machine.currentMode ?? ExtraScreenMachine.Mode(id: "-", width: 1920, height: 1080, hertz: 60)
+        do {
+            screen = try ExtraScreenDisplay(name: "\(machine.name) (Extra Screen)", device: machine.device, width: mode.width, height: mode.height,
+                                            scale: machine.scale)
+        } catch {
+            line.stop()
+            await streamer.stop()
+            throw error
+        }
         display = screen
         defer { display = nil }
-        try await screen.waitUntilActive()
-        screen.place(Settings.extraScreenSide)
-        windows.screensChanged()
-        // However it ends, before the screen goes and macOS moves its windows away.
-        defer { saveWindows() }
-
-        var ends: [Int32] = [0, 0]
-        guard Darwin.pipe(&ends) == 0 else { throw ExtraScreenError(message: "macOS is out of resources.") }
-        _ = fcntl(ends[1], F_SETFD, FD_CLOEXEC)
-        let process = Process(), errors = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = ssh.arguments(user: machine.user, host: found.host, command: "play \(rate(machine)?.id ?? "-")")
-        process.standardInput = FileHandle(fileDescriptor: ends[0], closeOnDealloc: false)
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = errors
-        let ended = AsyncStream<Int32> { stream in
-            process.terminationHandler = { stream.yield($0.terminationStatus); stream.finish() }
-        }
-        let streamer = ExtraScreenStreamer(pipe: ends[1])
-        defer { close(ends[0]) }
-        do { try process.run() } catch { await streamer.stop(); throw error }
-        player = process
-        host = found.host
-        self.streamer = streamer
-        defer { player = nil; host = nil; self.streamer = nil }
-        let begun = Date()
         var stoppedByHand = false
         streamer.onStop = { error in
             log("extra screen: capturing stopped: \(error.localizedDescription)")
             DispatchQueue.main.async {
                 if ExtraScreenStreamer.isByHand(error) { stoppedByHand = true }
-                process.terminate()
+                line.stop()
             }
         }
+        (line as? ExtraScreenLink)?.onKeyframe = { [weak streamer] in streamer?.sendWhole() }
         do {
+            try await screen.waitUntilActive()
+            onScreen?()
+            windows.screensChanged()
             try await streamer.start(display: screen.id, width: mode.width, height: mode.height)
             try Task.checkCancellation()
         } catch {
-            process.terminate()
+            line.stop()
             await streamer.stop()
             throw error
         }
-        state = .on(found.link)
+        // However it ends, before the screen goes and macOS moves its windows away.
+        defer { saveWindows() }
+        state = .on(link)
         windows.connected(machine.device)
         putWindowsBack()
         windowsDue = true
-        let watch = machine.locked ? watchLock(found) : nil
+        let watch = machine.locked ? watchLock(machine) : nil
         let saving = keepSavingWindows()
-        var status: Int32 = 255
-        for await code in ended { status = code }
+        var end = ExtraScreenEnd.lost("")
+        for await how in line.ended { end = how }
         watch?.cancel()
         saving.cancel()
         windowsDue = false
         await streamer.stop()
         try Task.checkCancellation()
-        if stoppedByHand { return true }
-        let problem = String(decoding: errors.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        log("extra screen: the picture ended (\(status)) \(problem.suffix(200))")
-        if status == 3, Date().timeIntervalSince(begun) < 10 {
-            throw ExtraScreenError(message: "\(machine.name) couldn't show the picture. \(problem.suffix(200))", isFinal: true)
-        }
-        return status == 0
+        log("extra screen: the picture ended: \(stoppedByHand ? .byHand : end)")
+        return stoppedByHand ? .byHand : end
     }
 
     // MARK: Its windows
@@ -298,23 +413,23 @@ final class ExtraScreen: Feature {
 
     private func putWindowsBack() {
         guard let display, case .on = state else { return }
-        let moved = windows.putBack(screen: CGDisplayBounds(display.id))
-        if moved > 0 { log("extra screen: put \(moved) of its windows back") }
+        let moved = windows.putBack(device, screen: CGDisplayBounds(display.id))
+        if moved > 0 { log("extra screen: put \(moved) windows back on \(name)") }
     }
 
     func screensSettled() {
         guard windowsDue else { return }
         windowsDue = false
-        windows.again()
+        windows.again(device)
         putWindowsBack()
     }
 
     // An app opened after the screen connected, as all are when the Mac restarts, takes a while to show its windows.
     func opened(_ app: NSRunningApplication) {
-        guard case .on = state, let id = app.bundleIdentifier, windows.wants(id) else { return }
+        guard case .on = state, let id = app.bundleIdentifier, windows.wants(id, device) else { return }
         for delay in [1.0, 3, 8, 20] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                if self?.windows.wants(id) == true { self?.putWindowsBack() }
+                if let self, windows.wants(id, device) { putWindowsBack() }
             }
         }
     }
@@ -336,17 +451,19 @@ final class ExtraScreen: Feature {
     }
 
     func rate(_ machine: ExtraScreenMachine) -> ExtraScreenMachine.Mode? {
-        machine.rates.first { $0.id == Settings.extraScreenRate } ?? machine.rates.last
+        machine.rates.first { $0.id == computer.rate } ?? machine.rates.last
     }
 
     // Until someone signs in there, so the page stops saying it's locked.
     @MainActor
-    private func watchLock(_ found: ExtraScreenFinder.Found) -> Task<Void, Never> {
-        Task { @MainActor [weak self, ssh] in
+    private func watchLock(_ machine: ExtraScreenMachine) -> Task<Void, Never> {
+        let host = host, hub = hub(access)
+        return Task { @MainActor [weak self, ssh] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled, let now = await ssh.report(found.machine, at: found.host) else { continue }
-                if !now.locked { self?.machine?.locked = false; self?.onChange?(); return }
+                try? await Task.sleep(for: .seconds(host == nil ? 15 : 5))
+                guard !Task.isCancelled else { return }
+                let locked = if let host { await ssh.report(machine, at: host)?.locked } else { try? await hub.screen(.status).locked }
+                if locked == false { self?.machine?.locked = false; self?.onChange?(); return }
             }
         }
     }

@@ -65,15 +65,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Each starts itself and keeps its own settings, taps and windows.
     private let features: [Feature] = [StartMenu.shared, LevelOverlay.shared, BackgroundDimmer.shared, InputPerApp.shared, DockScreen.shared,
                                        WheelStyle.shared, WindowReset.shared, OpenOnScreen.shared, ScreenResolution.shared,
-                                       SpotlightFilter.shared, ExtraScreen.shared]
+                                       SpotlightFilter.shared, ExtraScreens.shared, WindowTiles.shared]
     // The last reading of Finder control and when the permissions were last read, for the Permissions page.
     var finderState: PermissionCheck.FinderState?
     var permissionsChecked: Date?
     var lastPermissionLine = ""
     // Whether the separate camrelay app is running, read when the Eye Color Camera page is shown rather than each render.
     var eyeSeparateApp = false
-    // Why the last Paste on the Extra Screen page didn't help.
-    var extraScreenNoteProblem: String?
+    let extraScreenCanvas = ExtraScreenCanvas()
 
     init(lockWarning: LockWarning) {
         self.lockWarning = lockWarning
@@ -99,8 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self?.settingsPanel.shown == Self.eyeCameraPageID { self?.settingsPanel.reloadIfShown() }
         }
 
-        layouts.onSettled = { ExtraScreen.shared.screensSettled() }
-        ExtraScreen.shared.onChange = { [weak self] in
+        layouts.onSettled = { ExtraScreens.shared.screensSettled() }
+        ExtraScreens.shared.onChange = { [weak self] in
             if self?.settingsPanel.shown == Self.extraScreenPageID { self?.settingsPanel.reloadIfShown() }
         }
 
@@ -116,7 +115,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyHotKeys()
         windowKeys.isEnabled = Settings.snapEnabled
         windowKeys.keys = Settings.snapKeys
-        windowKeys.grid = Settings.snapGrid
         altTab.mode = Settings.altTabMode
         altTab.commandTab = Settings.commandTabWindows
         clipboard.isEnabled = Settings.clipboardKeysEnabled
@@ -209,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         eyeCamera.shutdown()
-        ExtraScreen.shared.saveWindows()
+        ExtraScreens.shared.saveWindows()
     }
 
     // Starts whichever taps are wanted but aren't running, as they can't start until Accessibility is on.
@@ -292,11 +290,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func setSnapKeys(_ sender: NSMenuItem) {
         Settings.snapKeys = SnapKeys.allCases[sender.tag]
         windowKeys.keys = Settings.snapKeys
-    }
-
-    @objc func setSnapGrid(_ sender: NSMenuItem) {
-        Settings.snapGrid = Settings.snapGridChoices[sender.tag]
-        windowKeys.grid = Settings.snapGrid
     }
 
     // Turning it on with nothing marked yet asks where the camera is first; marking turns it on.

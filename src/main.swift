@@ -26,7 +26,7 @@ Settings.register()
 
 let app = NSApplication.shared
 
-// --selftest extrascreen|extrascreen-live|ddc|windows|switch|previews|previews-fullscreen|pad|padkeys|finder|finder-bar|finder-trash|tap|dock|dockmenu|dockmenu-ui|usage|camera|layouts|input|mouse|update|update-install|update-trust|permissions|eyecamera|eyepreview|settings|settings-live prints a diagnostic report and exits (run inside the
+// --selftest extrascreen|extrascreen-live|extrascreens-live|windowtiles|windowtiles-live|ddc|windows|switch|previews|previews-fullscreen|pad|padkeys|finder|finder-bar|finder-trash|tap|dock|dockmenu|dockmenu-ui|usage|camera|layouts|input|mouse|update|update-install|update-trust|permissions|eyecamera|eyepreview|settings|settings-live prints a diagnostic report and exits (run inside the
 // signed app so Accessibility applies: open -n --stdout <file> "RubberMAC.app" --args --selftest windows).
 if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     switch args[i + 1] {
@@ -128,11 +128,20 @@ if let i = args.firstIndex(of: "--selftest"), i + 1 < args.count {
     case "wheelzoom-live": print(WheelStyle.zoomLiveSelfTestReport())
     case "windowreset": print(WindowReset.selfTestReport())
     case "windowreset-live": print(WindowReset.liveSelfTestReport())
+    case "windowtiles": print(WindowTiles.selfTestReport())
+    case "windowtiles-live": print(WindowTiles.liveSelfTestReport())
     case "openonscreen": print(OpenOnScreen.selfTestReport())
     case "openonscreen-live": print(OpenOnScreen.liveSelfTestReport())
     case "resolution": print(ScreenResolution.selfTestReport())
     case "resolution-live": print(ScreenResolution.liveSelfTestReport())
     case "extrascreen": print(ExtraScreen.selfTestReport())
+    case "extrascreens-live":
+        app.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            print(await ExtraScreens.liveSelfTestReport())
+            exit(0)
+        }
+        app.run()
     case "extrascreen-live":
         guard i + 2 < args.count else { print("usage: --selftest extrascreen-live <file with an access note, or -> [seconds]"); break }
         // Under the real run loop: a new screen is only announced there.

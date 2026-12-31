@@ -1,7 +1,7 @@
 import AppKit
 
 // Which windows were on the extra screen, kept for each computer, so they go back to it when it connects, whatever
-// other screens the Mac has by then. LayoutKeeper remembers whole setups; this one screen comes and goes on its own.
+// other screens the Mac has by then. LayoutKeeper remembers whole setups; these screens come and go on their own.
 final class ExtraScreenWindows {
     struct Entry: Codable, Equatable {
         // For a window on the extra screen, the frame is measured from that screen's corner, so the screen can move.
@@ -29,8 +29,9 @@ final class ExtraScreenWindows {
     private var saved: [String: [Entry]]
     private var known: [CGDirectDisplayID] = []
     private var changed = Date.distantPast
-    private var pending: [Entry] = []
-    private var done: Set<Int> = []
+    // What goes back to each computer's screen that's on, and which of it has.
+    private var pending: [String: [Entry]] = [:]
+    private var done: [String: Set<Int>] = [:]
 
     init(file: URL) {
         self.file = file
@@ -72,6 +73,7 @@ final class ExtraScreenWindows {
 
     func forget(_ device: String) {
         saved[device] = nil
+        pending[device] = nil
         write()
     }
 
@@ -83,24 +85,28 @@ final class ExtraScreenWindows {
     // From now on putBack takes this computer's windows back to its screen, each one once: moved elsewhere after that,
     // it's left there.
     func connected(_ device: String) {
-        pending = entries(device)
-        done = []
+        pending[device] = entries(device)
+        done[device] = []
     }
 
-    func again() { done = [] }
+    func again(_ device: String) { done[device] = [] }
 
     // Whether this app, just opened, had windows on the screen that haven't come back yet.
-    func wants(_ bundleID: String) -> Bool {
-        pending.indices.contains { pending[$0].wasOn && !done.contains($0) && pending[$0].window.bundleID == bundleID }
+    func wants(_ bundleID: String, _ device: String) -> Bool {
+        waiting(device).contains { $0.window.bundleID == bundleID }
+    }
+
+    private func waiting(_ device: String) -> [Entry] {
+        (pending[device] ?? []).enumerated().filter { $1.wasOn && done[device]?.contains($0) != true }.map(\.element)
     }
 
     // Returns how many windows were moved.
     @discardableResult
-    func putBack(screen: CGRect) -> Int {
-        guard pending.indices.contains(where: { pending[$0].wasOn && !done.contains($0) }) else { return 0 }
+    func putBack(_ device: String, screen: CGRect) -> Int {
+        guard !waiting(device).isEmpty, let pending = pending[device] else { return 0 }
         let current = live()
         var moved = 0
-        for (s, c) in Self.pairs(pending, current) where pending[s].wasOn && done.insert(s).inserted && !current[c].window.minimized {
+        for (s, c) in Self.pairs(pending, current) where pending[s].wasOn && done[device, default: []].insert(s).inserted && !current[c].window.minimized {
             let target = Self.fit(pending[s].window.frame.offsetBy(dx: screen.minX, dy: screen.minY), in: screen)
             guard !LayoutMatcher.isSame(current[c].window.frame, target) else { continue }
             move(current[c], target)

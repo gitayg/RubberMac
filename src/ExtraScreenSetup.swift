@@ -40,10 +40,10 @@ struct ExtraScreenSetup {
 
     static func check(_ found: ExtraScreenRemote.Found) throws {
         guard !found.os.isEmpty, found.have.contains("python3") || found.hasApt else {
-            throw ExtraScreenError(message: "Extra Screen works with Ubuntu and Debian computers, and this isn't one.", isFinal: true)
+            throw ExtraScreenError(message: "This IT-AI hub or agent is too old to show a picture itself, and RubberMAC can set up only Ubuntu and Debian computers. Update both, then connect again.", isFinal: true)
         }
         guard found.hasApt, found.have.contains("python3") else {
-            throw ExtraScreenError(message: "Extra Screen works with Ubuntu and Debian computers with Python; this one has \(found.os).", isFinal: true)
+            throw ExtraScreenError(message: "Extra Screens works with Ubuntu and Debian computers with Python; this one has \(found.os).", isFinal: true)
         }
         guard found.hasDesktop else {
             throw ExtraScreenError(message: "The IT-AI agent there doesn't run as the person using the computer, so it can't show a picture. "

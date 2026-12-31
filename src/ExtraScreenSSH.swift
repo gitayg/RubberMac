@@ -5,7 +5,9 @@ import Network
 struct ExtraScreenSSH {
     static let shared = ExtraScreenSSH(folder: FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/ScreenTools/extra-screen"))
-    static let alias = "rubbermac-extra-screen"
+    // What a computer goes by in the list of keys to trust, whatever its address is.
+    static func alias(_ device: String) -> String { "rubbermac-\(device)" }
+    private static let writing = NSLock()
 
     let folder: URL
     private var key: URL { folder.appendingPathComponent("key") }
@@ -18,7 +20,7 @@ struct ExtraScreenSSH {
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if !files.fileExists(atPath: key.path) {
-            let made = try await Self.run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", Self.alias, "-f", key.path], timeout: 10)
+            let made = try await Self.run("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", ExtraScreenRemote.keyName, "-f", key.path], timeout: 10)
             guard made.status == 0 else { throw ExtraScreenError(message: "RubberMAC couldn't make its key: \(made.errors)", isFinal: true) }
         }
         return try String(contentsOf: key.appendingPathExtension("pub"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,12 +33,35 @@ struct ExtraScreenSSH {
         guard Self.isHostKey(machine.hostKey), Self.isUser(machine.user) else {
             throw ExtraScreenError(message: "\(machine.name) reported an SSH key RubberMAC can't use.", isFinal: true)
         }
-        try "\(Self.alias) \(machine.hostKey)\n".write(to: knownHosts, atomically: true, encoding: .utf8)
+        try Self.writing.withLock {
+            try (others(than: machine.device) + ["\(Self.alias(machine.device)) \(machine.hostKey)"]).map { $0 + "\n" }.joined()
+                .write(to: knownHosts, atomically: true, encoding: .utf8)
+        }
     }
 
-    func arguments(user: String, host: String, command: String) -> [String] {
-        ["-F", "/dev/null", "-T", "-i", key.path, "-l", user] + [
-            "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "StrictHostKeyChecking=yes", "HostKeyAlias=\(Self.alias)",
+    // One set up before each computer had a line of its own.
+    func trustIfNew(_ machine: ExtraScreenMachine) throws {
+        if !trusted().contains(where: { $0.hasPrefix("\(Self.alias(machine.device)) ") }) { try trust(machine) }
+    }
+
+    func forget(_ device: String) {
+        Self.writing.withLock {
+            let left = others(than: device)
+            if left != trusted() { try? left.map { $0 + "\n" }.joined().write(to: knownHosts, atomically: true, encoding: .utf8) }
+        }
+    }
+
+    private func trusted() -> [String] {
+        ((try? String(contentsOf: knownHosts, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    private func others(than device: String) -> [String] {
+        trusted().filter { !$0.hasPrefix("\(Self.alias(device)) ") && !$0.hasPrefix("\(ExtraScreenRemote.keyName) ") }
+    }
+
+    func arguments(_ machine: ExtraScreenMachine, host: String, command: String) -> [String] {
+        ["-F", "/dev/null", "-T", "-i", key.path, "-l", machine.user] + [
+            "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "StrictHostKeyChecking=yes", "HostKeyAlias=\(Self.alias(machine.device))",
             "HostKeyAlgorithms=ssh-ed25519", "UserKnownHostsFile=\"\(knownHosts.path)\"", "GlobalKnownHostsFile=/dev/null",
             "Compression=no", "Ciphers=^aes128-gcm@openssh.com", "IPQoS=lowdelay", "ConnectTimeout=3", "ServerAliveInterval=3",
             "ServerAliveCountMax=3", "ControlPath=none",
@@ -44,7 +69,7 @@ struct ExtraScreenSSH {
     }
 
     func report(_ machine: ExtraScreenMachine, at host: String) async -> ExtraScreenMachine? {
-        let result = try? await Self.run("/usr/bin/ssh", arguments(user: machine.user, host: host, command: "report"), timeout: 12)
+        let result = try? await Self.run("/usr/bin/ssh", arguments(machine, host: host, command: "report"), timeout: 12)
         guard let result, result.status == 0 else { return nil }
         return ExtraScreenRemote.machine(from: result.output, device: machine.device)
     }
@@ -92,20 +117,20 @@ struct ExtraScreenSSH {
 // Where the other computer is on the network.
 enum ExtraScreenFinder {
     enum Link: String { case cable, wifi, unknown }
-    struct Candidate: Equatable { var host: String; var link: Link }
+    struct Candidate: Equatable { var host: String; var link: Link; var port: UInt16? }
     struct Found { var host: String; var link: Link; var machine: ExtraScreenMachine }
 
     // The cable first, then Wi-Fi, then its name. A permanent fe80 address says nothing about which of the Mac's ports
     // leads to it, so it's tried on each.
     static func candidates(_ machine: ExtraScreenMachine, links: [String]) -> [Candidate] {
         let known = machine.addresses.flatMap { address -> [Candidate] in
-            let link: Link = address.wifi ? .wifi : .cable
+            let link: Link = address.wifi ? .wifi : .cable, port = address.port.flatMap(UInt16.init(exactly:))
             if let v6 = IPv6Address(address.address) {
-                return v6.isLinkLocal ? links.map { Candidate(host: "\(address.address)%\($0)", link: link) }
-                    : [Candidate(host: address.address, link: link)]
+                return v6.isLinkLocal ? links.map { Candidate(host: "\(address.address)%\($0)", link: link, port: port) }
+                    : [Candidate(host: address.address, link: link, port: port)]
             }
             guard let v4 = IPv4Address(address.address), !v4.isLinkLocal else { return [] }
-            return [Candidate(host: address.address, link: link)]
+            return [Candidate(host: address.address, link: link, port: port)]
         }
         let byName = machine.name.range(of: #"^[A-Za-z0-9][A-Za-z0-9\-]*$"#, options: .regularExpression) == nil ? []
             : [Candidate(host: "\(machine.name).local", link: .unknown)]
@@ -126,22 +151,38 @@ enum ExtraScreenFinder {
         return names
     }
 
-    // All are tried at once; the best that answers with the right key wins.
+    // The best that answers with the right key wins.
     static func find(_ machine: ExtraScreenMachine, ssh: ExtraScreenSSH, links: [String] = activeLinks()) async -> Found? {
-        let options = candidates(machine, links: links)
-        return await withTaskGroup(of: (Int, ExtraScreenMachine?).self) { group in
+        await best(of: candidates(machine, links: links)) { await ssh.report(machine, at: $0.host) }
+            .map { Found(host: $0.host, link: $0.link, machine: $1) }
+    }
+
+    // All are tried at once, and the first in order that works is taken. Once one does, those before it get only as long as
+    // patience, when it's given: some addresses, such as a virtual machine's, never answer. What else worked goes to unused.
+    static func best<Way>(of options: [Candidate], patience: Duration? = nil, unused: @escaping (Way) -> Void = { _ in },
+                          _ attempt: @escaping (Candidate) async -> Way?) async -> (Candidate, Way)? {
+        await withTaskGroup(of: (Int, Way?).self) { group in
             for (index, option) in options.enumerated() {
-                group.addTask { (index, await ssh.report(machine, at: option.host)) }
+                group.addTask { (index, await attempt(option)) }
             }
-            var answers: [Int: ExtraScreenMachine?] = [:]
-            for await (index, answer) in group {
-                answers[index] = .some(answer)
-                for (index, option) in options.enumerated() {
-                    guard let answer = answers[index] else { break }
-                    if let answer { group.cancelAll(); return Found(host: option.host, link: option.link, machine: answer) }
+            var ways: [Int: Way] = [:], waiting = Set(options.indices), best: Int?, isTimed = false
+            for await (index, way) in group {
+                if best != nil { way.map(unused); continue }
+                if index < 0 { waiting = [] } else { waiting.remove(index) }
+                if let way { ways[index] = way }
+                guard let first = ways.keys.min() else { continue }
+                if waiting.contains(where: { $0 < first }) {
+                    if let patience, !isTimed {
+                        isTimed = true
+                        group.addTask { try? await Task.sleep(for: patience); return (-1, nil) }
+                    }
+                    continue
                 }
+                best = first
+                group.cancelAll()
+                for (index, way) in ways where index != first { unused(way) }
             }
-            return nil
+            return best.flatMap { index in ways[index].map { (options[index], $0) } }
         }
     }
 }

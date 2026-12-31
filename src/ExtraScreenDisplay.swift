@@ -3,17 +3,16 @@ import Foundation
 
 // A screen macOS treats as a real monitor. It exists only while this object does.
 final class ExtraScreenDisplay {
-    enum Side: String, CaseIterable {
-        case left, right
-        var title: String { self == .left ? "Left of the other screens" : "Right of the other screens" }
-    }
-
     static var isAvailable: Bool { NSClassFromString("CGVirtualDisplay") != nil }
 
     private let display: CGVirtualDisplay
+    // The size in points of a dense one.
+    private let densePoints: (width: Int, height: Int)?
     var id: CGDirectDisplayID { display.displayID }
 
-    init(name: String, device: String, width: Int, height: Int) throws {
+    // width and height are the other screen's pixels. One that's dense, going by how large its own computer draws things, gets
+    // two pixels to the point, like the Mac's own.
+    init(name: String, device: String, width: Int, height: Int, scale: Double? = nil) throws {
         guard Self.isAvailable else { throw ExtraScreenError(message: "This version of macOS can't add a screen.", isFinal: true) }
         guard let wide = UInt32(exactly: width), let high = UInt32(exactly: height), wide > 0, high > 0 else {
             throw ExtraScreenError(message: "The other computer's screen has a size RubberMAC can't use.", isFinal: true)
@@ -34,12 +33,18 @@ final class ExtraScreenDisplay {
         descriptor.bluePrimary = CGPoint(x: 0.150, y: 0.060)
         descriptor.whitePoint = CGPoint(x: 0.3127, y: 0.3290)
         let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = 0
-        settings.modes = [CGVirtualDisplayMode(width: wide, height: high, refreshRate: 60)]
+        let dense = Self.isDense(width: width, height: height, scale: scale)
+        settings.hiDPI = dense ? 1 : 0
+        settings.modes = [CGVirtualDisplayMode(width: dense ? wide / 2 : wide, height: dense ? high / 2 : high, refreshRate: 60)]
         guard let made = CGVirtualDisplay(descriptor: descriptor), made.apply(settings), made.displayID != 0 else {
             throw ExtraScreenError(message: "macOS refused to add the screen.", isFinal: true)
         }
         display = made
+        densePoints = dense ? (width / 2, height / 2) : nil
+    }
+
+    static func isDense(width: Int, height: Int, scale: Double?) -> Bool {
+        (scale ?? 1) >= 1.5 && width >= 2400 && height >= 1400 && width % 2 == 0 && height % 2 == 0
     }
 
     static func serial(_ device: String) -> UInt32 { device.utf8.reduce(2_166_136_261) { ($0 ^ UInt32($1)) &* 16_777_619 } | 1 }
@@ -53,26 +58,25 @@ final class ExtraScreenDisplay {
 
     func waitUntilActive() async throws {
         for _ in 0..<100 {
-            if Self.active().contains(id) { return }
+            if Self.active().contains(id) { return useDensePoints() }
             try await Task.sleep(for: .milliseconds(50))
         }
         throw ExtraScreenError(message: "macOS didn't turn the new screen on.")
     }
 
-    // Flush against the outermost screen on that side, tops level.
-    static func origin(_ side: Side, width: CGFloat, others: [CGRect]) -> CGPoint? {
-        switch side {
-        case .left: others.min { $0.minX < $1.minX }.map { CGPoint(x: $0.minX - width, y: $0.minY) }
-        case .right: others.max { $0.maxX < $1.maxX }.map { CGPoint(x: $0.maxX, y: $0.minY) }
-        }
+    // macOS offers the dense mode, but starts with the one that has a point to the pixel.
+    private func useDensePoints() {
+        guard let densePoints else { return }
+        let modes = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
+        guard let mode = modes.first(where: { $0.width == densePoints.width && $0.height == densePoints.height && $0.pixelWidth == $0.width * 2 }),
+              CGDisplaySetDisplayMode(id, mode, nil) == .success else { return log("extra screen: macOS has no dense mode for it") }
     }
 
-    func place(_ side: Side) {
-        let others = Self.active().filter { $0 != id }.map(CGDisplayBounds)
-        guard let origin = Self.origin(side, width: CGDisplayBounds(id).width, others: others) else { return }
+    // All in one go: where one may be can depend on another. macOS says nothing when it leaves one where it was.
+    static func place(_ origins: [CGDirectDisplayID: CGPoint]) {
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { return }
-        CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
-        if CGCompleteDisplayConfiguration(config, .forSession) != .success { log("extra screen: macOS refused to place it on the \(side.rawValue)") }
+        for (id, origin) in origins { CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y)) }
+        if CGCompleteDisplayConfiguration(config, .forSession) != .success { log("extra screen: macOS refused to arrange the screens") }
     }
 }

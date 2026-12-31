@@ -2,7 +2,7 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
-// Captures the screen when it changes and writes it to a pipe. When the link is slower than the screen, frames in
+// Captures the screen when it changes and sends it. When the link is slower than the screen, frames in
 // between are skipped rather than queued, so the picture never falls behind.
 final class ExtraScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     struct Counts { var captured = 0, sent = 0, skipped = 0, bytes = 0 }
@@ -10,23 +10,20 @@ final class ExtraScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     // Capturing stopped without being asked to here, such as with Stop in the menu bar.
     var onStop: ((Error) -> Void)?
     private let queue = DispatchQueue(label: "extra-screen.frames", qos: .userInteractive)
-    private let writer = DispatchQueue(label: "extra-screen.write", qos: .userInteractive)
-    private let pipe: Int32
+    private let line: ExtraScreenLine
     private var stream: SCStream?
     private var encoder: ExtraScreenEncoder?
     private var latest: CVImageBuffer?
     private var writing = 0
     private var owed = false
+    private var wholeDue = false
     private var settle: DispatchWorkItem?
     private var tally = Counts()
 
     var counts: Counts { queue.sync { tally } }
 
-    // Takes over the pipe's writing end and closes it when done.
-    init(pipe: Int32) {
-        self.pipe = pipe
-        _ = fcntl(pipe, F_SETNOSIGPIPE, 1)
-    }
+    // Finishes the line when done.
+    init(line: ExtraScreenLine) { self.line = line }
 
     func start(display id: CGDirectDisplayID, width: Int, height: Int) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -53,7 +50,6 @@ final class ExtraScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     static func megabits(width: Int, height: Int) -> Int { min(100, max(20, 40 * width * height / (1920 * 1080))) }
 
-    // The pipe closes only after the last write to it, which fails at once when the other end has gone.
     func stop() async {
         try? await stream?.stopCapture()
         stream = nil
@@ -62,7 +58,7 @@ final class ExtraScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
             encoder = nil
             latest = nil
         }
-        writer.async { [pipe] in close(pipe) }
+        line.finish()
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -85,21 +81,20 @@ final class ExtraScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let latest, let encoder else { return }
         guard writing < 2 else { owed = true; tally.skipped += 1; return }
         writing += 1
-        encoder.encode(latest)
+        encoder.encode(latest, whole: wholeDue)
+        wholeDue = false
+    }
+
+    // The next frame is one that can be shown without those before it.
+    func sendWhole() {
+        queue.async { [self] in
+            wholeDue = true
+            send()
+        }
     }
 
     private func write(_ data: Data) {
-        writer.async { [self] in
-            let whole = data.withUnsafeBytes { buffer in
-                var sent = 0
-                while sent < buffer.count {
-                    let count = Darwin.write(pipe, buffer.baseAddress! + sent, buffer.count - sent)
-                    if count < 0, errno == EINTR { continue }
-                    guard count > 0 else { return false }
-                    sent += count
-                }
-                return true
-            }
+        line.send(data) { [self] whole in
             queue.async { [self] in
                 if whole { tally.sent += 1; tally.bytes += data.count }
                 writing -= 1

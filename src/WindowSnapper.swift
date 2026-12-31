@@ -5,13 +5,13 @@ enum WindowSnapper {
     // Any other snap forgets it.
     private static var lastUp: (window: AXUIElement, frames: [CGRect])?
 
-    static func snap(_ direction: SnapDirection, grid: SnapGrid) {
+    static func snap(_ direction: SnapDirection) {
         guard AX.isTrusted else { AX.requestAccess(); return }
         guard let window = frontWindow(), let current = AX.frame(of: window) else { return }
         let again = direction == .up
             && lastUp.map { CFEqual($0.window, window) && SnapGeometry.pressedAgain(current, after: $0.frames) } == true
         lastUp = nil
-        guard let result = SnapGeometry.target(for: current, direction, grid: grid, screens: screenAreas(), again: again) else { return }
+        guard let result = SnapGeometry.target(for: current, direction, screens: screenAreas(), again: again) else { return }
         switch result {
         case .frame(let target):
             AX.setFrame(window, target)
@@ -21,14 +21,15 @@ enum WindowSnapper {
     }
 
     // NSScreen is bottom-left-origin; flip into the Accessibility API's top-left-origin space. With the camera
-    // toggle on, the screen the camera stands in front of gets its spot as `blocked`.
+    // toggle on, the screen the camera stands in front of gets its spot as `blocked`. Each comes with its own grid.
     static func screenAreas() -> [ScreenArea] {
         guard let primaryHeight = NSScreen.screens.first?.frame.height else { return [] }
         func flip(_ r: NSRect) -> CGRect { CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height) }
         let camera = Settings.cameraAvoid ? Settings.cameraArea : nil
         return NSScreen.screens.map { screen in
-            let blocked = camera.flatMap { $0.display == screen.displayID.map(CameraArea.key) ? flip($0.box(on: screen.frame)) : nil }
-            return ScreenArea(frame: flip(screen.frame), visible: flip(screen.visibleFrame), blocked: blocked)
+            let key = screen.displayID.map(CameraArea.key)
+            let blocked = camera.flatMap { $0.display == key ? flip($0.box(on: screen.frame)) : nil }
+            return ScreenArea(frame: flip(screen.frame), visible: flip(screen.visibleFrame), blocked: blocked, grid: Settings.snapGrid(key ?? ""))
         }
     }
 

@@ -29,6 +29,7 @@ struct SettingsFacts {
     var desktops: [DesktopNames.Display]?
     var dock = DockArrange.Facts()
     var extra = ExtraScreenFacts()
+    var tiles = WindowTileFacts()
 
     var allSoftware: Bool { !displays.isEmpty && displays.allSatisfy { !$0.hardware } }
 }
@@ -140,6 +141,7 @@ extension AppDelegate {
         facts.desktops = readDesktops()
         facts.dock = readDockFacts()
         facts.extra = readExtraScreen()
+        facts.tiles = readWindowTiles()
         return facts
     }
 
@@ -203,7 +205,6 @@ extension AppDelegate {
     }
 
     private func windowsPage(_ facts: SettingsFacts) -> SettingsPage {
-        let grid = Settings.snapGrid
         let keys = SnapKeys.allCases.enumerated().map { index, keys in
             action(keys.title, #selector(setSnapKeys(_:)), on: keys == Settings.snapKeys, tag: index)
         }
@@ -211,7 +212,7 @@ extension AppDelegate {
         var sections = [
             SettingsSection(title: "Window Snapping", rows: [
                 accessToggle("Snap to Grid, Maximize, Minimize", #selector(toggleSnap), on: Settings.snapEnabled, facts),
-                popup("Grid", gridItems(current: grid)),
+            ] + snapGridRows(facts) + [
                 popup("Keys", keys),
             ]),
             SettingsSection(title: "Camera", rows: [
@@ -229,6 +230,7 @@ extension AppDelegate {
                              note: "With two or more windows, shows them to choose from"),
             ] + dockScreenRows(facts)),
         ]
+        sections.insert(contentsOf: windowTileSections(facts), at: 1)
         sections += backgroundDimSections(facts)
         sections += windowResetSections(facts)
         sections += openOnScreenSections(facts)
@@ -449,15 +451,6 @@ extension AppDelegate {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
         return item
-    }
-
-    // Grouped by column count; 2 × 2 is halves and quarters, 3 × 2 thirds and sixths.
-    private func gridItems(current: SnapGrid) -> [NSMenuItem] {
-        Settings.snapGridChoices.enumerated().flatMap { index, grid in
-            let item = action("\(grid.columns) columns × \(grid.rows) row\(grid.rows == 1 ? "" : "s")",
-                              #selector(setSnapGrid(_:)), on: grid == current, tag: index)
-            return index > 0 && grid.rows == 1 ? [.separator(), item] : [item]
-        }
     }
 
     private static func updateStatus(_ state: Updater.State) -> String? {

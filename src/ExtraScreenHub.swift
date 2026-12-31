@@ -6,8 +6,8 @@ struct ExtraScreenError: Error, Equatable {
     var isFinal = false
 }
 
-// Runs a command on the other computer through its IT-AI agent. Used to set it up and to learn where it is; the picture
-// never goes this way.
+// The other computer's IT-AI hub. It gives leave to use the screen (ExtraScreenOffer.swift); where the hub or the agent is
+// older, it runs the commands that set the computer up. The picture never goes this way.
 struct ExtraScreenHub {
     let access: ExtraScreenAccess
     var send: (URLRequest) async throws -> (Data, URLResponse) = { try await session.data(for: $0) }
@@ -24,15 +24,17 @@ struct ExtraScreenHub {
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
     }
 
-    func request(_ command: String) throws -> URLRequest {
+    func request(_ command: String) throws -> URLRequest { try post("m/exec", ["target": access.target, "cmd": command]) }
+
+    func post(_ path: String, _ body: [String: Any]) throws -> URLRequest {
         guard let hub = ExtraScreenAccess.hubURL(access.hub) else {
             throw ExtraScreenError(message: "The hub's address isn't a web address starting with https://.", isFinal: true)
         }
-        var request = URLRequest(url: hub.appendingPathComponent("m/exec"))
+        var request = URLRequest(url: hub.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(access.token)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["target": access.target, "cmd": command])
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 

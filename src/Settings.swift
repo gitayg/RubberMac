@@ -99,15 +99,9 @@ enum Settings {
         set { defaults.set(newValue.rawValue, forKey: "snapKeys") }
     }
 
-    static var snapGrid: SnapGrid {
-        get {
-            let grid = SnapGrid(columns: defaults.integer(forKey: "snapColumns"), rows: defaults.integer(forKey: "snapRows"))
-            return snapGridChoices.contains(grid) ? grid : .standard
-        }
-        set {
-            defaults.set(newValue.columns, forKey: "snapColumns")
-            defaults.set(newValue.rows, forKey: "snapRows")
-        }
+    static var snapGridBefore: SnapGrid {
+        let grid = SnapGrid(columns: defaults.integer(forKey: "snapColumns"), rows: defaults.integer(forKey: "snapRows"))
+        return snapGridChoices.contains(grid) ? grid : .standard
     }
 
     static var altTabMode: AltTabMode {

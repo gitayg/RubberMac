@@ -18,11 +18,13 @@ struct SnapGrid: Equatable {
 }
 
 // Screen rectangles in the Accessibility API's space: origin at the primary screen's top-left, y grows down.
-// `blocked` is a spot windows keep clear of, like a camera standing in front of the screen.
+// `blocked` is a spot windows keep clear of, like a camera standing in front of the screen; `grid` is what ⌘+arrows
+// snap to on it.
 struct ScreenArea {
     let frame: CGRect
     let visible: CGRect
     var blocked: CGRect? = nil
+    var grid = SnapGrid.standard
 }
 
 enum SnapGeometry {
@@ -40,9 +42,9 @@ enum SnapGeometry {
     // clear of the screen's blocked spot. `again` is ⌘↑ pressed on the window the last ⌘↑ moved, still where that
     // press left it: it maximizes over the whole screen, blocked spot too, so ⌘↑ twice always ends maximized, even
     // in an app that refused the pane or below a camera that left only a strip above it.
-    static func target(for window: CGRect, _ direction: SnapDirection, grid: SnapGrid = .standard,
-                       screens: [ScreenArea], again: Bool = false) -> SnapResult? {
+    static func target(for window: CGRect, _ direction: SnapDirection, screens: [ScreenArea], again: Bool = false) -> SnapResult? {
         guard let current = screen(containing: window, in: screens) else { return nil }
+        let grid = current.grid
         let slot = slot(of: window, in: current, grid)
         let upper = (grid.rows - 2) / 2
         let lower = grid.rows - 1 - upper
@@ -58,7 +60,8 @@ enum SnapGeometry {
             guard let next = neighbour(of: current, side: direction == .left ? .left : .right, in: screens) else {
                 return .frame(pane(current, grid, column: column, row: row))
             }
-            return .frame(pane(next, grid, column: direction == .left ? grid.columns - 1 : 0, row: row))
+            return .frame(pane(next, next.grid, column: direction == .left ? next.grid.columns - 1 : 0,
+                               row: row.flatMap { Self.row($0, of: grid.rows, in: next.grid.rows) }))
         case .up:
             if again { return .frame(current.visible) }
             guard case .pane(let column, let row) = slot, grid.rows > 1 else { return .frame(full(current)) }
@@ -73,6 +76,12 @@ enum SnapGeometry {
             if grid.rows % 2 == 0 && row == upper { return .frame(pane(current, grid, column: column, row: nil)) }
             return .frame(pane(current, grid, column: column, row: row + 1))
         }
+    }
+
+    // The row at the same height in another screen's grid; the full column for a middle row that an even grid cuts in two.
+    private static func row(_ row: Int, of rows: Int, in other: Int) -> Int? {
+        let middle = 2 * row + 1
+        return middle == rows && other % 2 == 0 ? nil : middle * other / (2 * rows)
     }
 
     // Compared against the panes as they end up, blocked spot and all, so the next press steps on from there.

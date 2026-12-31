@@ -23,6 +23,8 @@ struct SettingsRow {
     var action: Selector?
     // For an action that takes over the screen, opens somewhere else or asks a question.
     var closesPanel = false
+    // For an action shared by several rows: what this one is about, as its control's identifier.
+    var key: String?
 
     static func note(_ text: String) -> SettingsRow {
         SettingsRow(title: text, note: nil, control: .note, target: nil, action: nil)

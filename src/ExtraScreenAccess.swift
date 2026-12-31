@@ -56,12 +56,16 @@ struct ExtraScreenAccess: Equatable {
     }
 }
 
-// The token's place in the login keychain, so it's never in RubberMAC's settings file.
+// The tokens' place in the login keychain, one for each computer, so they're never in RubberMAC's settings file.
 struct ExtraScreenToken {
     static let shared = ExtraScreenToken(service: "app.rubbermac.RubberMAC.extra-screen")
     let service: String
+    // Up to version 1.36 there was one token, under this name.
+    var account = "token"
 
-    private var query: [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "token"] }
+    func of(_ device: String) -> ExtraScreenToken { ExtraScreenToken(service: service, account: device) }
+
+    private var query: [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] }
 
     // Kept together with the hub it's for. Which hub to use is in the settings file, and other programs can change that.
     func read(for hub: String) -> String {
@@ -83,7 +87,11 @@ struct ExtraScreenToken {
 
 // What RubberMAC learned about the other computer the last time it reached it.
 struct ExtraScreenMachine: Codable, Equatable {
-    struct Address: Codable, Equatable { var address: String; var wifi: Bool }
+    struct Address: Codable, Equatable {
+        var address: String; var wifi: Bool
+        // Where its agent waits for the picture.
+        var port: Int?
+    }
     struct Mode: Codable, Equatable {
         var id: String; var width: Int; var height: Int; var hertz: Double
         var title: String { "\(Int(hertz.rounded())) Hz" }
@@ -98,12 +106,22 @@ struct ExtraScreenMachine: Codable, Equatable {
     var modes: [Mode] = []
     var current: String?
     var locked = false
+    // The certificate its agent shows; nil when it's only set up over SSH.
+    var fingerprint: String?
+    var scale: Double?
 
-    // Without modes no screen has, as the sizes come from the other computer.
+    var isSetUpForSSH: Bool { !hostKey.isEmpty }
+
+    // What's needed to go on over SSH, or to take RubberMAC's key off it again.
+    mutating func keepSSH(of old: ExtraScreenMachine) { (user, hostKey, helper) = (old.user, old.hostKey, old.helper) }
+
+    // Without sizes and ports there can't be, as they come from the other computer. A virtual machine's screen says 0 Hz.
     var checked: ExtraScreenMachine {
         var machine = self
+        machine.addresses = addresses.filter { $0.port.map((1...65535).contains) ?? true }
+        machine.scale = scale.flatMap { $0.isFinite && (1...5).contains($0) ? $0 : nil }
         machine.modes = modes.filter { mode in
-            (320...16384).contains(mode.width) && (200...16384).contains(mode.height) && mode.hertz.isFinite && (1...1000).contains(mode.hertz)
+            (320...16384).contains(mode.width) && (200...16384).contains(mode.height) && mode.hertz.isFinite && (0...1000).contains(mode.hertz)
                 && mode.id.range(of: #"^[A-Za-z0-9@.+_\-]+$"#, options: .regularExpression) != nil
         }
         return machine
