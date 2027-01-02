@@ -6,6 +6,7 @@ Recorded daily from GitHub's download count for each release file by `.github/wo
 
 | Day | .dmg in all | .zip in all | new .dmg | new .zip |
 |---|---:|---:|---:|---:|
+| 2027-01-02 | 36 | 25 | +0 | +0 |
 | 2027-01-01 | 36 | 25 | +1 | +1 |
 | 2026-12-31 | 35 | 24 | +2 | +2 |
 | 2026-12-30 | 33 | 22 | +0 | +0 |
@@ -35,9 +36,8 @@ Recorded daily from GitHub's download count for each release file by `.github/wo
 | 2026-12-06 | 28 | 21 | +1 | +0 |
 | 2026-12-05 | 27 | 21 | +2 | +0 |
 | 2026-12-04 | 25 | 21 | +0 | +0 |
-| 2026-12-03 | 25 | 21 | +2 | +3 |
 
-## By release, 2027-01-01
+## By release, 2027-01-02
 
 | Release | .dmg | .zip |
 |---|---:|---:|
